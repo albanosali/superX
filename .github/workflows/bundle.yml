@@ -1,0 +1,27 @@
+# The real tools: the collector that NKP uses (built from its source) makes a bundle of a real broken cluster, and troubleshoot-live serves it.
+name: bundle
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    name: nkp-bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.26"
+          cache: false
+      - run: pip install .
+      - name: Install kind v0.33.0
+        run: |
+          curl -sSfLo /tmp/kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64
+          sudo install /tmp/kind /usr/local/bin/kind
+      - run: bash tests/bundle/run.sh

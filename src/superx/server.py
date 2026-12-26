@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__
 from .cluster import Cluster, ConnectionProblem, LiveReader, redact
 from .engine import scan
+from .fleet import Member, overview
 from .history import History
 from .models import AREAS, catalog, clean
 from .report import to_html, to_json, to_markdown
@@ -83,6 +84,11 @@ class Monitor:
         self.lock = threading.Lock()       # protects the lazy caches inside View and Cluster
         self.wake, self.stop = threading.Event(), threading.Event()
 
+    def adopt(self, cluster, report) -> None:
+        """Show a cluster that was read and checked before, for example from a support bundle."""
+        self.cluster_id = f"{cluster.meta.get('context')}@{cluster.meta.get('server')}"
+        self.view, self.scan_id, self.error = View(cluster, report), self.scan_id + 1, None
+
     def _read(self) -> Cluster:
         if self.snapshot:
             return Cluster.load(self.snapshot)
@@ -139,11 +145,13 @@ class Monitor:
         out = {"superx": __version__, "scanId": self.scan_id, "scanning": self.scanning, "error": self.error, "interval": self.interval,
                "now": time.time(), "lastTry": self.last_try, "nextScan": self.next_scan, "duration": round(self.duration, 2),
                "snapshot": bool(self.snapshot), "ready": view is not None}
+        if self.snapshot and view:  # the ages are counted from the moment when the data was collected
+            out["now"] = view.c.now.timestamp()
         if view:
             meta, report = view.c.meta, view.report
             out.update(cluster={"context": meta.get("context"), "server": meta.get("server"), "version": meta.get("version"),
                                 "collected": meta.get("collectedAt"), "scope": meta.get("selected") or []},
-                       platform=vars(report.platform), broken=report.broken, score=view.score, severities=report.by_severity(), objects=report.counts, menus=view.menus(),
+                       platform=vars(report.platform), broken=report.broken, score=view.score, severities=report.by_severity(), objects=report.counts, menus=view.menus(), layers=report.layers, bundle=getattr(view.c, "bundle", None) is not None,
                        namespaces=sorted(n["metadata"]["name"] for n in view.c.list("namespaces")) or
                        sorted({p["metadata"].get("namespace") for p in view.c.list("pods")}),
                        notChecked=report.skipped, unreadable=report.unreadable)
@@ -153,11 +161,74 @@ class Monitor:
         view = self.view
         if f"pods/{ns}/{pod}" not in view.refs:
             return {"lines": [], "error": "This Pod was not in the last scan."}
+        if getattr(view.c, "bundle", None):
+            text, error = view.c.bundle.read_log(ns, pod, container, lines, (previous,))
+            return {"lines": [clean(redact(x)) for x in text.splitlines()], "error": (error + (", because it did not restart" if previous else "")) if error else None}
         saved = view.c._logs.get(f"{ns}/{pod}/{container}")
         if self.snapshot:
             return {"lines": [clean(x) for x in saved or []], "error": None if saved else "The snapshot has no log for this container."}
         text, error = view.c._reader(ns, pod, container, lines, (previous,))
         return {"lines": [clean(redact(x)) for x in text.splitlines()], "error": redact(error) or None}
+
+
+class Fleet:
+    """All clusters that this dashboard shows. Most of the time it is one."""
+
+    def __init__(self, monitors: dict, details=None):
+        self.monitors, self.details = monitors, details or {}   # id -> {"source": ..., "live": LiveServer}
+        self._seen, self._overview = None, None
+        self.lock = threading.Lock()
+
+    def pick(self, name) -> tuple:
+        name = name if name in self.monitors else next(iter(self.monitors))
+        return name, self.monitors[name]
+
+    def members(self) -> list:
+        return [Member(name, m.view.c, m.view.report, str((self.details.get(name) or {}).get("source", ""))) for name, m in self.monitors.items() if m.view]
+
+    def overview(self) -> dict:
+        with self.lock:
+            seen = tuple(m.scan_id for m in self.monitors.values())
+            if seen != self._seen:
+                self._overview, self._seen = overview(self.members()), seen
+            live = {}
+            for name in self.monitors:
+                server = (self.details.get(name) or {}).get("live")
+                if server:
+                    live[name] = {"state": server.state, "error": redact(server.error), "kubeconfig": str(server.kubeconfig), "since": server.started}
+            return {**self._overview, "live": live}
+
+    def search(self, words: str, only=None, limit=400) -> dict:
+        """Lines of all logs and node files that contain the text. The text is not a regular expression, so nobody can block the server with one."""
+        words, out, files, deadline = words.lower(), [], 0, time.time() + 20
+        for name, monitor in self.monitors.items():
+            bundle = getattr(monitor.view.c, "bundle", None) if monitor.view else None
+            if not bundle or only and name != only:
+                continue
+            for file, source, ref in log_sources(bundle):
+                if time.time() > deadline or len(out) >= limit:
+                    return {"hits": out, "files": files, "more": True}
+                files += 1
+                try:
+                    text = bundle.text(file)
+                except OSError:
+                    continue
+                if words not in text.lower():
+                    continue
+                found = [(number, line) for number, line in enumerate(text.splitlines(), 1) if words in line.lower()]
+                out.append({"cluster": name, "source": source, "ref": ref, "file": file, "count": len(found),
+                            "lines": [[n, clean(redact(line))[:1000]] for n, line in found[-8:]]})
+        return {"hits": out, "files": files, "more": False}
+
+
+def log_sources(bundle):
+    """(file, title, reference to the Pod or node)"""
+    for (ns, pod, box, previous), file in bundle.logs.items():
+        yield bundle.short(file), f"{ns}/{pod}, container {box}{', before the last restart' if previous else ''}", f"pods/{ns}/{pod}"
+    for node, files in bundle.node_files.items():
+        for name, file in files.items():
+            if file.suffix not in (".gz", ".tar", ".zip"):
+                yield bundle.short(file), f"node {node}, {name}", f"nodes//{node}"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -259,16 +330,23 @@ class Handler(BaseHTTPRequestHandler):
         if not self.allowed() or self.headers.get("X-SuperX") != "1":
             return self.reply(401, {"error": "Sign in first."})
         if self.path == "/api/scan":
-            self.server.monitor.trigger()
+            for monitor in self.server.fleet.monitors.values():
+                monitor.trigger()
             return self.reply(202, {"ok": True})
         return self.reply(404, {"error": "This action does not exist."})
 
     def api(self, name, query):
-        monitor = self.server.monitor
+        name_of_cluster, monitor = self.server.fleet.pick(query.get("c"))
         view, cluster = monitor.view, monitor.cluster_id
         if name == "state":
             with monitor.lock:
-                return self.reply(200, monitor.state())
+                return self.reply(200, {**monitor.state(), "id": name_of_cluster, "clusters": [
+                    {"id": n, "worst": str(m.view.report.worst()) if m.view and m.view.report.findings else None} for n, m in self.server.fleet.monitors.items()]})
+        if name == "start":
+            return self.reply(200, self.server.fleet.overview())
+        if name == "grep":
+            words = query.get("q", "").strip()
+            return self.reply(200, self.server.fleet.search(words, query.get("only")) if len(words) >= 3 else {"error": "Write at least 3 letters."})
         if name == "checks":
             return self.reply(200, {"areas": AREAS, "checks": [
                 {"id": k.id, "area": k.area, "title": k.title, "severity": str(k.severity), "what": k.what, "how": k.how, "causes": k.causes,
@@ -305,6 +383,16 @@ class Handler(BaseHTTPRequestHandler):
             if name == "object":
                 found = view.detail(query.get("ref", ""))
                 return self.reply(200, found) if found else self.reply(404, {"error": "This object was not in the last scan. It may have been deleted."})
+        if name in ("files", "file"):
+            bundle = getattr(view.c, "bundle", None)
+            if not bundle:
+                return self.reply(404, {"error": "Only a support bundle has files."})
+            if name == "files":
+                return self.reply(200, {"nodes": {n: [{"name": x, "path": bundle.short(f), "size": f.stat().st_size} for x, f in files.items()] for n, files in bundle.node_files.items()},
+                                        "problems": view.c.meta.get("bundleProblems") or [], "source": Path(bundle.path).name})
+            if query.get("path") not in {f for f, _, _ in log_sources(bundle)}:  # only logs and node files, so nobody can read Secrets here
+                return self.reply(404, {"error": "This file is not a log or a node file."})
+            return self.reply(200, {"text": clean_lines(bundle.text(query["path"], 2 * 2**20))})
         if name == "log":
             lines = min(int(query["lines"]), 2000) if query.get("lines", "").isdigit() else 200
             return self.reply(200, monitor.log(query.get("ns", ""), query.get("pod", ""), query.get("container", ""), query.get("previous") == "1", lines))
@@ -319,7 +407,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def __init__(self, address, monitor, token=None, certificate=None):
-        self.monitor, self.token, self.tls = monitor, token, bool(certificate)
+        self.fleet = monitor if isinstance(monitor, Fleet) else Fleet({"cluster": monitor})
+        self.token, self.tls = token, bool(certificate)
         # The cookie holds a value made from the token, not the token itself.
         self.session = hashlib.sha256(f"superx-session:{token}".encode()).hexdigest()
         self.context = None
@@ -342,6 +431,10 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
+def clean_lines(text) -> str:
+    return "\n".join(clean(redact(line)) for line in text.splitlines())
+
+
 def serve(args, namespaces, scan_options) -> int:
     folder = Path(args.data_dir).expanduser() if args.data_dir else default_data_dir()
     token = None if args.no_auth else args.token or os.environ.get("SUPERX_TOKEN") or load_token(folder)
@@ -352,36 +445,43 @@ def serve(args, namespaces, scan_options) -> int:
         Cluster.load(args.from_snapshot)  # report a wrong file now and not later
     history = History(folder / "history.db")
     monitor = Monitor(history, reader, args.from_snapshot, namespaces, args.interval, args.retention, not args.no_custom, scan_options)
+    worker = threading.Thread(target=monitor.run, name="superx-scan", daemon=True)
+    try:
+        return run(args, Fleet({"cluster": monitor}), token, folder, worker.start, f"dashboard, a new scan every {args.interval} seconds", f"history   {folder / 'history.db'} ({args.retention} days)")
+    finally:
+        monitor.close()
+        if worker.ident:
+            worker.join(5)
+        history.close()
+
+
+def run(args, fleet, token, folder, begin, title, more="") -> int:
+    """Listen until Ctrl+C."""
     certificate = (args.tls_cert, args.tls_key) if args.tls_cert else None
     try:
-        server = Server((args.host, args.port), monitor, token, certificate)
+        server = Server((args.host, args.port), fleet, token, certificate)
     except OSError as problem:
-        history.close()
         raise OSError(f"cannot listen on {args.host}:{args.port}: {problem.strerror or problem}. Choose another port with --port.") from problem
 
     scheme, port = "https" if certificate else "http", server.server_address[1]
     everywhere = args.host in ("0.0.0.0", "::", "")
     hosts = ["localhost", *machine_addresses()] if everywhere else [args.host]
     suffix = f"/?token={token}" if token else "/"
-    print(f"superX {__version__} dashboard, a new scan every {args.interval} seconds\n")
+    print(f"superX {__version__} {title}\n")
     for host in hosts:
         print(f"  {scheme}://{f'[{host}]' if ':' in host else host}:{port}{suffix}")
-    print(f"\n  history   {folder / 'history.db'} ({args.retention} days)")
+    if more:
+        print(f"\n  {more}")
     if not token:
         print("  WARNING   --no-auth: everybody who can reach this port sees your cluster.")
     elif everywhere and not certificate:
         print("  security  The token is needed to sign in. The connection is not encrypted. Use --tls-cert and --tls-key in shared networks.")
     print("  stop      Ctrl+C\n", flush=True)
-
-    worker = threading.Thread(target=monitor.run, name="superx-scan", daemon=True)
-    worker.start()
+    begin()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
-        monitor.close()
         server.server_close()
-        worker.join(5)
-        history.close()
     return 0

@@ -31,7 +31,7 @@ CP-UNREACHABLE:
   - sudo journalctl -u kubelet --since '15 min ago' | tail -50
   - sudo kubeadm certs check-expiration
   fix:
-  - "kind: check that the node container runs with `docker ps`. If it stopped, start it with `docker start <cluster>-control-plane`."
+  - "With kind: check that the node container runs with `docker ps`. If it stopped, start it with `docker start <cluster>-control-plane`."
   - "kubeadm: read the API server log with `sudo crictl logs <container-id>`, then correct /etc/kubernetes/manifests/kube-apiserver.yaml. The kubelet restarts the static Pod by itself after you save the file."
   verify:
   - kubectl get --raw='/readyz?verbose'
@@ -248,7 +248,7 @@ NODE-NOT-READY:
   diagnose:
   - kubectl describe node {node}
   - kubectl -n kube-system get pods -o wide --field-selector spec.nodeName={node}
-  - "# on the node (kind: docker exec -it {node} bash):"
+  - "# on the node:"
   - systemctl status containerd kubelet
   - journalctl -u kubelet --since '15 min ago' | tail -50
   - ls /etc/cni/net.d
@@ -281,7 +281,8 @@ NODE-UNKNOWN:
   - systemctl status kubelet
   - journalctl -u kubelet --since '30 min ago' | tail -50
   fix:
-  - Check that the machine is on. With kind, run `docker ps -a` and `docker start {node}`.
+  - Check that the machine or VM is switched on, and look at its console.
+  - "With kind: run `docker ps -a` and `docker start {node}`."
   - Start the kubelet with `sudo systemctl restart kubelet`, and read its log if it stops again.
   - If the node will not come back, remove it with `kubectl delete node {node}`. Its Pods are then replaced on other nodes.
   verify:
@@ -519,7 +520,7 @@ POD-IMAGE-PULL:
   - "# on the node:"
   - sudo crictl pull <image>
   fix:
-  - "For an image that you built locally and use in kind: `kind load docker-image <image> --name <cluster>`. Do not use the tag latest, because Kubernetes then always tries to pull."
+  - "With kind, for an image that you built locally: `kind load docker-image <image> --name <cluster>`. Do not use the tag latest, because Kubernetes then always tries to pull."
   verify:
   - kubectl -n {ns} get pod {pod} --watch
   docs:
@@ -677,7 +678,7 @@ POD-SANDBOX:
   diagnose:
   - kubectl -n {ns} describe pod {pod} | grep -A10 Events
   - kubectl -n kube-system get pods -o wide --field-selector spec.nodeName={node}
-  - "# on the node (kind: docker exec -it {node} bash):"
+  - "# on the node:"
   - journalctl -u containerd --since '15 min ago' | tail -50
   - ls /etc/cni/net.d /opt/cni/bin
   fix: []
@@ -1810,3 +1811,544 @@ CR-POLICY-REPORT:
   - kubectl -n {ns} get {kind} {name}
   docs:
   - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+
+# --- platform, logs and support bundles ---
+CR-PAUSED:
+  title: A platform object is suspended or paused
+  severity: low
+  what: Somebody has switched off the work on this object. Changes in it have no effect, and nothing repairs what it manages.
+  how: Flux objects have the switch spec.suspend, Cluster API objects have spec.paused. The controller then ignores the object. This is useful during a repair or an upgrade, and it is often forgotten afterwards.
+  causes:
+  - Somebody paused it for maintenance and forgot it
+  - An interrupted upgrade or a moved management cluster (clusterctl move) left it paused
+  diagnose:
+  - kubectl -n {ns} get {kind} {name} -o yaml | grep -E 'suspend|paused'
+  fix:
+  - Ask who paused it and why. Then switch it on again.
+  - 'Flux: `kubectl -n {ns} patch {kind} {name} --type merge -p ''{"spec":{"suspend":false}}''`'
+  - 'Cluster API: `kubectl -n {ns} patch {kind} {name} --type merge -p ''{"spec":{"paused":false}}''`'
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://fluxcd.io/flux/components/kustomize/kustomizations/#suspend
+FLUX-SOURCE:
+  title: Flux cannot download a source
+  severity: high
+  what: Flux cannot get the files that it should install. Everything that uses this source stays at its old version, or is never installed.
+  how: The source-controller of Flux downloads Git repositories, OCI images and Helm charts, and keeps them inside the cluster. Kustomizations and HelmReleases read this copy. If the download fails, they all wait. In NKP the first source is the GitRepository `management` in the namespace kommander-flux. It is served by a Git server inside the management cluster.
+  causes:
+  - The registry or Git server cannot be reached (DNS, firewall, HTTP proxy)
+  - The login is refused, or its Secret is missing
+  - The CA of the registry is not known, for example in an air-gapped installation
+  - The tag, branch or path does not exist
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl get gitrepositories,ocirepositories,helmrepositories,helmcharts -A
+  - kubectl -n kommander-flux logs deploy/source-controller --tail=50
+  fix:
+  - 'Repair what the message names: the address, the login or the CA.'
+  - 'Then ask Flux to try again now: `kubectl -n {ns} annotate {kind} {name} reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite`'
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://fluxcd.io/flux/components/source/
+  - https://fluxcd.io/flux/cheatsheets/troubleshooting/
+FLUX-KUSTOMIZATION:
+  title: A Flux Kustomization is not ready
+  severity: high
+  what: Flux could not apply this set of files, or an object from it does not become healthy.
+  how: 'A Kustomization takes a folder from a source and applies all objects in it. With `wait: true` it is only Ready when these objects are healthy. With `dependsOn` it waits for others. NKP uses one Kustomization for each application, and it creates the HelmRelease of the application. So a broken Pod shows up as three errors: the HelmRelease, its Kustomization, and everything that depends on it.'
+  causes:
+  - A HelmRelease or Pod from this Kustomization is broken (look at the cause that superX names)
+  - Another Kustomization in dependsOn is not ready
+  - The source is not ready
+  - The API server refused an object, for example because of a webhook, a quota or a field that cannot be changed
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl get kustomizations -A | grep -v True
+  fix:
+  - Repair the cause first. This object continues by itself at its next interval.
+  - 'To try again now: `kubectl -n {ns} annotate {kind} {name} reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite`'
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://fluxcd.io/flux/components/kustomize/kustomizations/
+  - https://fluxcd.io/flux/cheatsheets/troubleshooting/
+FLUX-RELEASE:
+  title: A HelmRelease has failed
+  severity: high
+  what: Flux could not install or upgrade this Helm chart. The application is missing, old or only partly there.
+  how: The helm-controller runs the same steps as `helm upgrade --install --wait`. It waits until all Pods of the chart are ready. If they are not ready in time, the message is only "context deadline exceeded", and the real error is in the Pods. After some failed tries the HelmRelease is Stalled (RetriesExceeded). Then it does not try again until something changes.
+  causes:
+  - A Pod of the chart does not start (missing Secret, image, storage or resources)
+  - The chart could not be downloaded
+  - The values are wrong for this version of the chart
+  - An earlier Helm action was interrupted
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl -n {ns} get pods
+  - helm -n {ns} history {name}
+  fix:
+  - Repair the Pods of the release first. superX names them if they have a problem.
+  - 'A stalled release needs a push. In NKP and Flux: `kubectl -n {ns} annotate {kind} {name} reconcile.fluxcd.io/requestedAt="$(date +%s)" reconcile.fluxcd.io/forceAt="$(date +%s)" --overwrite`'
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://fluxcd.io/flux/components/helm/helmreleases/
+  - https://fluxcd.io/flux/cheatsheets/troubleshooting/
+CAPI-CLUSTER:
+  title: Cluster API reports a problem with a cluster
+  severity: high
+  what: The management cluster says that this cluster is not complete or not healthy.
+  how: In NKP each cluster is a Cluster object on the management cluster. It points to a control plane object (KubeadmControlPlane) and an infrastructure object (NutanixCluster). Its conditions are a summary of both and of all machines. So the Cluster is almost never the place of the error. Follow the chain down to the lowest object that is not ready.
+  causes:
+  - A machine cannot be created or never became a node
+  - The infrastructure provider cannot log in to Prism Central
+  - The API server address (VIP) of the cluster cannot be reached
+  diagnose:
+  - clusterctl describe cluster {name} -n {ns} --show-conditions all
+  - kubectl -n {ns} get cluster,machines,machinedeployments,kubeadmcontrolplanes
+  fix:
+  - Repair the lowest object in the chain that is not ready.
+  verify:
+  - kubectl -n {ns} get cluster {name}
+  docs:
+  - https://cluster-api.sigs.k8s.io/user/troubleshooting
+  - https://cluster-api.sigs.k8s.io/user/concepts
+CAPI-CONTROL-PLANE:
+  title: The control plane of a cluster is not complete
+  severity: critical
+  what: Some control plane machines of this cluster are not ready, or an update of them does not finish.
+  how: KubeadmControlPlane creates the control plane machines one after the other. It adds or removes a machine only if etcd and the other machines are healthy. One broken machine therefore stops the whole update. The API server can still work with the machines that are left.
+  causes:
+  - A control plane machine did not start or did not join
+  - etcd is not healthy on one machine, so the update stops
+  - The Kubernetes version has no OS image in Prism Central
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl -n {ns} get machines -l cluster.x-k8s.io/control-plane
+  fix:
+  - Repair the machine that superX names as the cause.
+  - If exactly one machine is lost and the others are healthy, delete its Machine object. Cluster API creates a new one. Never delete two at the same time, because etcd needs a majority.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://cluster-api.sigs.k8s.io/tasks/control-plane/kubeadm-control-plane
+  - https://cluster-api.sigs.k8s.io/user/troubleshooting
+CAPI-MACHINE:
+  title: A machine is not healthy
+  severity: high
+  what: This machine has no node, or its node or virtual machine has a problem.
+  how: 'A Machine goes through these phases: Pending, Provisioning, Provisioned, Running. In Provisioning the infrastructure provider creates the VM. In Provisioned the VM exists, but it has not joined the cluster as a node: cloud-init and kubeadm run now. Only Running means that the node is there. The phase tells you where to look.'
+  causes:
+  - 'Provisioning: the VM cannot be created (see the infrastructure object)'
+  - 'Provisioned: cloud-init or kubeadm failed, or the VM cannot reach the API server address'
+  - 'Running, but not healthy: the kubelet of the node does not answer'
+  diagnose:
+  - kubectl -n {ns} describe machine {name}
+  - kubectl -n {ns} get machine {name} -o wide
+  fix:
+  - 'Provisioned without a node: log in to the VM and read `/var/log/cloud-init-output.log` and `journalctl -u kubelet`.'
+  - 'A broken worker can be replaced: `kubectl -n {ns} delete machine {name}`. Its MachineDeployment creates a new one. For a control plane machine check first that all others are healthy.'
+  verify:
+  - kubectl -n {ns} get machine {name}
+  docs:
+  - https://cluster-api.sigs.k8s.io/user/troubleshooting
+  - https://cluster-api.sigs.k8s.io/developer/core/controllers/machine
+CAPI-POOL:
+  title: A node pool has too few machines
+  severity: high
+  what: The node pool (MachineDeployment, MachineSet or MachinePool) does not have all its machines ready.
+  how: A MachineDeployment works like a Deployment, but with machines instead of Pods. It creates a MachineSet, and this creates the Machines. If one Machine is broken, the pool reports it too.
+  causes:
+  - A machine of the pool is broken
+  - The Nutanix cluster has no free capacity
+  - A rolling update waits for a machine that never gets ready, or for a node that cannot be drained
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl -n {ns} get machines
+  fix:
+  - Repair or replace the machine that is not ready.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://cluster-api.sigs.k8s.io/user/concepts
+  - https://cluster-api.sigs.k8s.io/user/troubleshooting
+CAPI-INFRA:
+  title: The infrastructure provider reports a problem
+  severity: critical
+  what: 'The provider (for NKP on Nutanix: CAPX) could not create or manage a machine or cluster in the infrastructure.'
+  how: CAPX runs in the namespace capx-system on the management cluster. It logs in to Prism Central on port 9440 with the Secret that the NutanixCluster names, and creates one VM for each NutanixMachine. The condition PrismClientInit tells if the login works. VMProvisioned tells if the VM was made. If there is a failureReason, CAPX does not try again.
+  causes:
+  - Wrong or expired credentials for Prism Central (HTTP 401 or 403)
+  - Prism Central cannot be reached from the management cluster, or its certificate is not trusted
+  - The OS image, subnet, storage container or project in the template does not exist
+  - No free capacity on the Nutanix cluster
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl -n capx-system logs deploy/capx-controller-manager --tail=100
+  - kubectl -n {ns} get nutanixclusters,nutanixmachines
+  fix:
+  - Repair what the message names. Look at the failed tasks in Prism Central too.
+  - If the object has a failureReason, repair the cause and then delete the Machine that owns it. A new one is created.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://opendocs.nutanix.com/capx/latest/getting_started/
+  - https://opendocs.nutanix.com/capx/latest/credential_management/
+NKP-CLUSTER-LINK:
+  title: The management cluster has no good connection to a cluster
+  severity: high
+  what: Kommander cannot manage this cluster. It does not install or update applications there, and the NKP dashboard shows old data.
+  how: Kommander stores each managed cluster as a KommanderCluster. KubeFed holds the same cluster as a KubeFedCluster and tests its API server again and again. If this test fails, no change from a workspace or project reaches the cluster. The cluster itself can still work normally.
+  causes:
+  - The API server of the cluster does not run or cannot be reached from the management cluster
+  - The token or certificate of the connection has expired
+  - A firewall blocks port 6443 between the clusters
+  diagnose:
+  - kubectl get kommanderclusters -A
+  - kubectl -n kube-federation-system get kubefedclusters
+  - kubectl -n {ns} describe {kind} {name}
+  fix:
+  - 'Test the API server of the cluster with its own kubeconfig first: `nkp get kubeconfig -c <cluster> -n <namespace>`.'
+  - If it works, look for a firewall or proxy between the two clusters. If it does not, repair that cluster first.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://portal.nutanix.com/page/documents/details?targetId=Nutanix-Kubernetes-Platform:Nutanix-Kubernetes-Platform
+NET-LB-POOL:
+  title: The address pool of the load balancer is empty
+  severity: high
+  what: MetalLB has no free address left. New Services of the type LoadBalancer stay Pending, and often there is no event about it.
+  how: MetalLB gives each LoadBalancer Service one address from an IPAddressPool. The pool is a fixed list. If all addresses are used, a new Service waits until one is free.
+  causes:
+  - The pool is too small for the number of Services
+  - Old Services still hold an address
+  diagnose:
+  - kubectl -n {ns} get ipaddresspools -o yaml
+  - kubectl get services -A | grep LoadBalancer
+  fix:
+  - 'Add free addresses of the same network to the pool: `kubectl -n {ns} edit ipaddresspool {name}`. Ask the network team first, because nobody else may use them.'
+  - Or delete Services that are not needed, or change them to ClusterIP behind the ingress.
+  verify:
+  - kubectl get services -A | grep -i pending
+  docs:
+  - https://metallb.io/configuration/
+  - https://metallb.io/troubleshooting/
+NODE-CLOCK:
+  title: The clock of a node is wrong
+  severity: high
+  what: The time of this node differs from the other nodes. TLS connections and tokens can fail, and etcd becomes unstable.
+  how: Certificates and tokens are valid only between two times. A machine with a wrong clock thinks that they are not valid yet, or have expired. superX compares the heartbeats that every kubelet writes with its own clock.
+  causes:
+  - The time service (chrony) does not run or cannot reach its NTP server
+  - The host of the VM has a wrong clock, or the VM was restored from a snapshot
+  diagnose:
+  - timedatectl
+  - chronyc tracking
+  - chronyc sources
+  fix:
+  - 'Repair the time service on {node}: check the NTP servers in `/etc/chrony.conf` and that UDP port 123 is open, then `sudo systemctl restart chronyd`.'
+  - Correct the time at once with `sudo chronyc makestep`.
+  verify:
+  - chronyc tracking
+  docs:
+  - https://chrony-project.org/documentation.html
+NODE-CERT-EXPIRY:
+  title: A Kubernetes certificate on a control plane node expires soon
+  severity: high
+  what: When it expires, the components on this node do not trust each other any more, and kubectl stops working.
+  how: kubeadm makes these certificates for one year. An upgrade of the cluster renews them. A cluster that is not upgraded for a year loses its control plane. The CA is valid for ten years.
+  causes:
+  - The cluster was not upgraded for a long time
+  diagnose:
+  - sudo kubeadm certs check-expiration
+  fix:
+  - 'NKP and Cluster API: let the platform replace the control plane machines, for example with an upgrade. Certificates are new on a new machine.'
+  - 'kubeadm without Cluster API: `sudo kubeadm certs renew all` on each control plane node, then restart the four static Pods (move their files out of `/etc/kubernetes/manifests` for 20 seconds).'
+  verify:
+  - sudo kubeadm certs check-expiration
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+NODE-DISK-FULL:
+  title: A disk of a node is almost full
+  severity: high
+  what: This file system has less than 5 percent free space.
+  how: The kubelet starts to delete images and to evict Pods at about 85 to 90 percent. On a control plane node a full disk also stops etcd.
+  causes:
+  - Many old images or large container logs
+  - Data in emptyDir or hostPath volumes
+  - A log file of the system that nobody rotates
+  diagnose:
+  - df -h
+  - sudo du -xh /var --max-depth=3 | sort -h | tail -20
+  - sudo crictl images
+  fix:
+  - 'Remove images that are not used: `sudo crictl rmi --prune`.'
+  - 'Limit the journal: `sudo journalctl --vacuum-size=500M`.'
+  - Give the disk more space, or replace the node with a larger one.
+  verify:
+  - df -h
+  docs:
+  - https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+BUN-INCOMPLETE:
+  title: The support bundle is not complete
+  severity: info
+  what: Some data is missing in the bundle, so superX cannot say anything about it.
+  how: The collector asks the API server for each type and starts a Pod on each node to read its files. What fails is written to files with the name *-errors.json. A missing answer is not a sign of good health.
+  causes:
+  - The user of the kubeconfig has too few rights
+  - A node is NotReady, so the collector Pod could not start there
+  - The image of the node collector is not in the registry (air-gapped)
+  - The archive was not copied completely
+  diagnose:
+  - tar tzf <bundle>.tar.gz | grep errors
+  fix:
+  - 'Collect again with an admin kubeconfig: `nkp diagnose --kubeconfig <file>`.'
+  verify:
+  - superx bundle <new bundle>
+  docs:
+  - https://portal.nutanix.com/page/documents/kbs/details?targetId=kA0VO0000001mRA0AY
+  - https://troubleshoot.sh/docs/support-bundle/introduction/
+LOG-PRISM-LOGIN:
+  title: Prism Central refuses the login
+  severity: critical
+  what: A Nutanix component wrote that Prism Central answered with 401, 403 or "invalid credentials". No VM and no volume can be created or deleted.
+  how: CAPX (machines), the cloud controller and the CSI driver (volumes) each have their own Secret with a user and a password for Prism Central. If the password changes in Prism Central, all these Secrets must change too.
+  causes:
+  - The password was changed or has expired
+  - The user was locked or has lost its role
+  - The Secret was created with a wrong value
+  diagnose:
+  - kubectl -n capx-system logs deploy/capx-controller-manager --tail=100 | grep -iE '401|403|credential'
+  - kubectl get nutanixclusters -A -o yaml | grep -A4 credentialRef
+  fix:
+  - Test the user and password in the Prism Central console.
+  - Update the Secret that `spec.prismCentral.credentialRef` of the NutanixCluster names, and the Secrets of the CSI driver and the cloud controller on the workload cluster.
+  - Restart the component that wrote the line, so that it reads the new Secret.
+  verify:
+  - kubectl get nutanixclusters -A
+  docs:
+  - https://opendocs.nutanix.com/capx/latest/credential_management/
+LOG-ETCD-SPACE:
+  title: etcd has no space left
+  severity: critical
+  what: The etcd database has reached its size limit. Kubernetes can still read, but it cannot save any change.
+  how: etcd has a limit for its database, 2 GiB by default. When it is reached, etcd sets the alarm NOSPACE and refuses every write until somebody removes the alarm.
+  causes:
+  - Too many objects, very often Events, or objects of an operator that writes without end
+  - The old versions of the objects are not compacted or defragmented
+  diagnose:
+  - kubectl -n kube-system exec etcd-<node> -- etcdctl --cacert /etc/kubernetes/pki/etcd/ca.crt --cert /etc/kubernetes/pki/etcd/server.crt --key /etc/kubernetes/pki/etcd/server.key endpoint status --cluster -w table
+  fix:
+  - Make a snapshot of etcd first.
+  - 'Compact, then defragment each member one after the other, then remove the alarm: `etcdctl compact <revision>`, `etcdctl defrag`, `etcdctl alarm disarm`.'
+  - Find out which objects are so many, and delete them. Otherwise it happens again.
+  verify:
+  - kubectl create configmap superx-test --dry-run=server
+  docs:
+  - https://etcd.io/docs/v3.5/op-guide/maintenance/
+LOG-ETCD-SLOW:
+  title: etcd is slow
+  severity: high
+  what: etcd writes again and again that its disk or its network is too slow. The API server becomes slow, and leaders change without need.
+  how: etcd saves every change to the disk before it answers. This must take less than about 10 milliseconds. A slow disk or a busy network between the members delays every request in the cluster.
+  causes:
+  - The disk of the control plane VM is slow or shared with other loads
+  - The control plane VM has too few CPUs
+  - High network delay between the control plane nodes
+  diagnose:
+  - kubectl -n kube-system logs etcd-<node> --tail=200 | grep -E 'took too long|fdatasync'
+  fix:
+  - Put the control plane VMs on fast storage (SSD or NVMe) and not next to loads with many writes.
+  - Give them more CPU if it is used completely.
+  - Defragment etcd if its database is large.
+  verify:
+  - kubectl -n kube-system logs etcd-<node> --since=10m | grep -c 'took too long'
+  docs:
+  - https://etcd.io/docs/v3.5/tuning/
+  - https://etcd.io/docs/v3.5/op-guide/hardware/
+LOG-CLOCK:
+  title: 'Certificates are "not yet valid": a clock is wrong'
+  severity: high
+  what: A program refused a certificate because it starts in the future, or etcd saw a large difference between the clocks. The clock of at least one machine is wrong.
+  how: 'The message has both times: the current time of the machine that complains, and the start of the certificate. Compare them with the real time to find out which machine is wrong.'
+  causes:
+  - The time service (chrony) does not run or cannot reach its NTP server
+  - A VM was restored from a snapshot or paused
+  diagnose:
+  - timedatectl
+  - chronyc tracking
+  fix:
+  - Repair the time service on the node of the Pod that wrote the line, and on the node that made the certificate.
+  - Correct the time at once with `sudo chronyc makestep`.
+  verify:
+  - chronyc tracking
+  docs:
+  - https://chrony-project.org/documentation.html
+LOG-CERT-EXPIRED:
+  title: A certificate has expired
+  severity: high
+  what: A program refused a connection because the certificate of the other side, or its own, has expired.
+  how: Every certificate has an end date. cert-manager renews its certificates by itself, kubeadm certificates are renewed by an upgrade. A program that read its certificate only at the start must be restarted after the renewal.
+  causes:
+  - The certificate was not renewed
+  - It was renewed, but the program still uses the old one
+  - The clock of the machine is wrong
+  diagnose:
+  - kubectl get certificates -A
+  - sudo kubeadm certs check-expiration
+  fix:
+  - Find the server in the log line. Renew its certificate, then restart the program that uses it.
+  - If the certificate is still valid, check the clock of the node.
+  verify:
+  - openssl s_client -connect <host>:<port> </dev/null 2>/dev/null | openssl x509 -noout -dates
+  docs:
+  - https://cert-manager.io/docs/troubleshooting/
+  - https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+LOG-DISK-FULL:
+  title: A disk or volume is full
+  severity: high
+  what: A program could not write because there was no space left.
+  how: The line does not say which disk. If the path in it belongs to a volume, the volume is full. If it is below /var, the disk of the node is full, and other Pods on this node have the same problem.
+  causes:
+  - A volume is too small for its data
+  - The disk of the node is full of images or logs
+  diagnose:
+  - df -h
+  - kubectl get persistentvolumeclaims -A
+  fix:
+  - 'Volume: raise `spec.resources.requests.storage` of the PersistentVolumeClaim, if its StorageClass allows it.'
+  - 'Node: remove images that are not used with `sudo crictl rmi --prune`, and look for large files below /var.'
+  verify:
+  - df -h
+  docs:
+  - https://kubernetes.io/docs/concepts/storage/persistent-volumes/#expanding-persistent-volumes-claims
+LOG-DNS:
+  title: Programs cannot resolve names
+  severity: medium
+  what: Several log lines say that a name lookup failed. The address of the DNS server is in the line.
+  how: Pods ask CoreDNS, and CoreDNS asks the DNS server of the node for names outside of the cluster. "no such host" means that the server answered and does not know the name. "i/o timeout" means that no server answered.
+  causes:
+  - The name is wrong, or the Service does not exist
+  - CoreDNS does not run or cannot be reached from this node
+  - The DNS server of the company does not know the name (registry, Prism Central)
+  diagnose:
+  - kubectl -n kube-system get pods -l k8s-app=kube-dns
+  - kubectl -n kube-system logs -l k8s-app=kube-dns --tail=50
+  fix:
+  - 'One name only: correct the name or create the record.'
+  - 'Many names and "i/o timeout": repair CoreDNS or the Pod network.'
+  verify:
+  - kubectl run dnstest --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+LOG-NO-ROUTE:
+  title: There is no network path to an address
+  severity: medium
+  what: Several log lines say "no route to host" or "network is unreachable".
+  how: This answer comes from the network and not from the program on the other side. Either no route exists, or a firewall rejects the packet, or the other machine is switched off.
+  causes:
+  - The target node or VM is down
+  - A firewall on the node (firewalld) or in the network rejects the packets
+  - The routes of the Pod network are missing
+  diagnose:
+  - ip route get <address>
+  - kubectl get nodes -o wide
+  fix:
+  - 'Find out what the address in the line belongs to: a node, a Pod, a Service or an outside machine. Test it from the same node.'
+  - For a Pod address, look at the CNI Pods on both nodes.
+  verify:
+  - nc -vz <address> <port>
+  docs:
+  - https://kubernetes.io/docs/reference/networking/ports-and-protocols/
+LOG-REGISTRY-LIMIT:
+  title: A registry limits the downloads
+  severity: medium
+  what: The registry answered "toomanyrequests". New Pods cannot get their image for some time.
+  how: Docker Hub counts the downloads of each address or user. All nodes behind one firewall share one address, so the limit is reached fast.
+  causes:
+  - Many nodes download images from Docker Hub without a login
+  diagnose:
+  - kubectl get events -A | grep -i toomanyrequests
+  fix:
+  - Use the mirror registry of NKP or a registry in your own network.
+  - Or add a login for the registry (imagePullSecrets).
+  verify:
+  - kubectl get pods -A | grep -i imagepull
+  docs:
+  - https://docs.docker.com/docker-hub/usage/
+LOG-LEADER-LOST:
+  title: Controllers lose their leader role
+  severity: medium
+  what: A controller could not renew its lease in time, gave up and started again.
+  how: Controllers with several copies use a Lease to decide who works. If the API server does not answer for about 10 seconds, the leader stops itself. Many controllers with this line at the same time mean that the API server or etcd was slow or down.
+  causes:
+  - etcd or the API server was slow or restarted
+  - The network between the node and the API server was interrupted
+  diagnose:
+  - kubectl get leases -A
+  - kubectl -n kube-system get pods -l tier=control-plane
+  fix:
+  - Look for problems of etcd and the control plane at the time of the line.
+  - If only one controller has it, look at the CPU limit of its Pod.
+  verify:
+  - kubectl get pods -A --sort-by=.status.containerStatuses[0].restartCount
+  docs:
+  - https://kubernetes.io/docs/concepts/architecture/leases/
+LOG-PANIC:
+  title: A program has crashed with a panic
+  severity: medium
+  what: A Go program stopped because of an error in its own code. The lines after "panic:" show the place.
+  how: A panic is not a wrong setting that the program noticed. It is an error that nobody expected, often because of a value that is missing or a version that does not fit.
+  causes:
+  - An error in this version of the program
+  - Two components with versions that do not fit together, or a CRD that is too old
+  diagnose:
+  - kubectl -n <namespace> logs <pod> --previous | grep -A20 'panic:'
+  fix:
+  - Search the first lines after "panic:" in the known issues of the program.
+  - Check that the version of the program, its CRDs and Kubernetes fit together. Then update it.
+  verify:
+  - kubectl -n <namespace> get pods
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+LOG-NODE-OOM:
+  title: The Linux kernel killed a process
+  severity: high
+  what: A node or a container had no memory left, so the kernel stopped a process.
+  how: If a container reaches its memory limit, only its own process is killed. If the whole node has no memory, the kernel chooses a process, and this can be a component of the system.
+  causes:
+  - A container needs more memory than its limit
+  - The Pods on the node have no memory requests, so too many of them run there
+  diagnose:
+  - sudo journalctl -k | grep -iE 'oom|out of memory'
+  - kubectl describe node <node>
+  fix:
+  - 'Container limit: raise the limit or find the memory leak.'
+  - 'Whole node: set memory requests for all Pods, and reserve memory for the system (kubelet systemReserved).'
+  verify:
+  - sudo journalctl -k --since -1h | grep -ci 'out of memory'
+  docs:
+  - https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+LOG-NODE-RUNTIME:
+  title: The container runtime of a node had problems
+  severity: high
+  what: The kubelet wrote that the runtime did not answer (PLEG) or was not ready. In this time the node cannot start or stop Pods.
+  how: The kubelet asks containerd every second for the state of all containers. If one round takes more than three minutes, the node becomes NotReady.
+  causes:
+  - The disk of the node is very slow or full
+  - Too many containers on the node
+  - containerd hangs
+  diagnose:
+  - sudo systemctl status containerd kubelet
+  - sudo journalctl -u containerd --since -1h | tail -50
+  fix:
+  - Check the disk speed and free space of the node.
+  - 'Restart containerd: `sudo systemctl restart containerd`. Running containers stay alive.'
+  - If it comes back, replace the node.
+  verify:
+  - sudo crictl info | head
+  - kubectl get nodes
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-cluster/kubectl-node-debug/

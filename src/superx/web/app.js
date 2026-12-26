@@ -4,7 +4,7 @@ const LEVELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"];
 const WORDS = {CRITICAL: "Critical", HIGH: "High", MEDIUM: "Medium", LOW: "Low", INFO: "Info"};
 const $ = id => document.getElementById(id);
 const main = $("main");
-const S = {state: null, ns: load("ns", ""), open: new Set(), table: {}, issues: {level: "", area: "", roots: false, text: ""}, range: load("range", "24h"), skew: 0, checks: null, logs: null};
+const S = {cluster: load("cluster", ""), state: null, ns: load("ns", ""), open: new Set(), table: {}, issues: {level: "", area: "", roots: false, text: ""}, range: load("range", "24h"), skew: 0, checks: null, logs: null};
 let shown = 0, scanId = -1, stopFleet = null;
 
 function load(name, fallback) { try { return localStorage.getItem("superx." + name) ?? fallback; } catch { return fallback; } }
@@ -37,7 +37,7 @@ const ago = t => t ? span(now() - stamp(t)) + " ago" : "";
 const clock = t => new Date(stamp(t) * 1000).toLocaleString([], {month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
 
 async function api(path, options) {
-  const answer = await fetch("/api/" + path, options);
+  const answer = await fetch("/api/" + path + (path.includes("?") ? "&" : "?") + "c=" + encodeURIComponent(S.cluster), options);
   if (answer.status === 401) { location.reload(); throw new Error("Sign in again."); }
   const body = await answer.json();
   if (!answer.ok) throw new Error(body.error || "The request failed.");
@@ -78,7 +78,7 @@ function tip(event, title, lines) {
 // ------------------------------------------------------------------ frame
 function frame() {
   const s = S.state, c = s.cluster;
-  const status = s.scanning ? "Scanning now" : s.snapshot ? "Saved snapshot" : `Scanned ${ago(s.lastTry)}, next in ${span(s.nextScan - now())}`;
+  const status = s.scanning ? "Scanning now" : s.bundle ? `Support bundle from ${clock(s.cluster.collected)}` : s.snapshot ? "Saved snapshot" : `Scanned ${ago(s.lastTry)}, next in ${span(s.nextScan - now())}`;
   $("where").replaceChildren(h("b", null, c ? `${c.context} on ${s.platform.id === "vanilla" ? "Kubernetes" : s.platform.name} ${c.version || ""}` : "Waiting for the first scan"),
     h("span", {cls: s.error ? "bad" : ""}, s.error ? "Cluster not reachable" : status));
   $("scan").disabled = s.scanning; $("scan").textContent = s.scanning ? "Scanning" : "Scan now"; $("scan").hidden = s.snapshot;
@@ -93,8 +93,8 @@ function menus() {
   const active = page === "t" ? arg : page === "o" ? arg.split("/")[0] : page;
   const item = (href, id, label, count, level, hint) => h("a", {href, title: hint, "aria-current": active === id ? "page" : null, cls: count === 0 ? "zero" : ""},
     h("span", null, label), level ? hex(level) : null, count === null ? null : h("span", {cls: "n"}, count));
-  $("nav").replaceChildren(item("#/overview", "overview", "Overview", null), item("#/issues", "issues", "Issues", total, LEVELS.find(l => s.severities[l])),
-    item("#/history", "history", "History", null), item("#/map", "map", "Traffic map", null), item("#/learn", "learn", "Check guide", null),
+  $("nav").replaceChildren(...[item("#/start", "start", "Start here", null), item("#/overview", "overview", "Overview", null), item("#/issues", "issues", "Issues", total, LEVELS.find(l => s.severities[l])),
+    s.snapshot ? "" : item("#/history", "history", "History", null), s.bundle ? [item("#/grep", "grep", "Search the logs", null), item("#/files", "files", "Files from the nodes", null)] : "", item("#/map", "map", "Traffic map", null), item("#/learn", "learn", "Check guide", null)].flat(2),
     ...s.menus.map(m => {
       const extra = m.group === "Network" ? item("#/net", "net", "Traffic paths", null) : null;
       const worst = LEVELS.slice(0, 3).find(l => m.items.some(i => i.worst === l));
@@ -103,6 +103,12 @@ function menus() {
         extra, m.items.map(i => item("#/t/" + encodeURIComponent(i.id), i.id, i.label, i.count, LEVELS.slice(0, 3).includes(i.worst) ? i.worst : null, i.error || i.hint)));
     }));
 }
+function clusters() {
+  const all = S.state.clusters || [];
+  $("which").hidden = all.length < 2;
+  if (all.length > 1 && $("cluster").childElementCount !== all.length) $("cluster").replaceChildren(...all.map(c => h("option", {value: c.id}, c.id)));
+  $("cluster").value = S.cluster;
+}
 function namespaces() {
   const all = S.state.namespaces || [];
   if (S.ns && !all.includes(S.ns)) S.ns = "";
@@ -110,6 +116,78 @@ function namespaces() {
 }
 const inScope = ns => !S.ns || ns === S.ns;
 const head = (title, text, ...tools) => h("div", {cls: "head"}, h("div", null, h("h1", null, title), text ? h("p", {cls: "soft"}, text) : null), h("div", {cls: "tools"}, tools));
+
+// ------------------------------------------------------------------ start here
+function go(cluster, hash) {  // open a page of another cluster
+  const other = cluster !== S.cluster;
+  S.cluster = cluster; save("cluster", cluster);
+  if (other) { S.ns = ""; S.logs = null; }
+  const same = location.hash === hash;
+  if (!same) S.quiet = other;
+  location.hash = hash;
+  if (other) poll(true); else if (same) render(true);
+}
+async function start() {
+  const d = await api("start"), title = Object.fromEntries(d.clusters.map(c => [c.id, c.title])), layer = Object.fromEntries(d.layers.map(l => [l.id, l])), many = d.clusters.length > 1;
+  const top = d.start[0], role = c => c.role === "management" ? "Management cluster" : c.role === "workload" ? `Workload cluster of ${title[c.manager] || ""}` : "Cluster";
+  const cell = (c, l) => {
+    const x = c.layers.find(y => y.id === l.id);
+    const text = x.worst ? plural(x.issues, "problem") : "No problem";
+    return h("td", {cls: x.worst || "clear"}, h("button", {title: `${l.title} in ${c.title}: ${text}`, onclick: () => { S.issues = {level: "", area: "", roots: false, text: "", layer: l.id}; go(c.id, "#/issues"); }}, hex(x.worst || "ok"), x.worst ? h("b", null, x.issues) : "", h("span", null, x.worst ? `${plural(x.causes, "cause")}` : "clear")));
+  };
+  const tower = h("div", {cls: "scroll"}, h("table", {cls: "tower"}, h("thead", null, h("tr", null, h("th", {scope: "col"}, h("span", {cls: "soft"}, "Layer")), d.clusters.map(c => h("th", {scope: "col"},
+      h("button", {onclick: () => go(c.id, "#/overview")}, c.title), h("small", null, role(c)), h("small", null, `${c.version || ""}, ${plural(c.nodes, "node")}, ${plural(c.pods, "Pod")}`), h("small", null, `${s0(c)} ${clock(c.collected)}`))))),
+    h("tbody", null, [...d.layers].reverse().map(l => h("tr", null, h("th", {scope: "row"}, l.title, h("small", null, l.about)), d.clusters.map(c => cell(c, l)))))));
+  const one = (f, n) => h("li", {cls: "first " + f.severity}, h("button", {onclick: () => { S.open.add(f.fingerprint); go(f.cluster, "#/issues/" + f.fingerprint); }},
+      h("span", {cls: "rank"}, n + 1), h("span", {cls: "what"}, h("span", {cls: "t"}, f.title), h("span", {cls: "d"}, `${f.target}: ${f.summary}`))),
+    h("div", {cls: "more"}, h("span", {cls: "chips"}, sev(f.severity), many ? h("span", {cls: "chip"}, f.clusterTitle) : null, h("span", {cls: "chip"}, layer[f.layer].title), f.explains ? h("span", {cls: "chip"}, `explains ${plural(f.explains, "other problem")}`) : null),
+      f.fix.slice(0, 1).map(x => h("p", null, h("b", null, "Do this: "), rich(x))),
+      f.elsewhere.map(x => h("p", {cls: "soft"}, h("button", {cls: "link", onclick: () => { S.open.add(x.fingerprint); go(x.cluster, "#/issues/" + x.fingerprint); }}, `${x.target} in ${title[x.cluster]}`), `. ${x.why}`))));
+  const shownList = d.start.slice(0, S.allStart ? 200 : 12);
+  const live = Object.entries(d.live || {});
+  if (live.some(([, x]) => x.state === "starting" || x.state === "waiting")) setTimeout(() => { if (route()[0] === "start") render(); }, 5000);
+  return {node: [head(top ? "Start here" : "Nothing needs a repair", top ? `${plural(d.start.length, "cause")} found in ${plural(d.clusters.length, "cluster")}. The list has only causes, not their results. The most serious come first, then the lowest layer.` : "superX found no problem of medium or higher severity."),
+    h("div", {cls: "begin"}, h("section", null, h("ol", {cls: "firsts"}, shownList.map(one)), d.start.length > shownList.length ? h("button", {onclick: () => { S.allStart = true; render(); }}, `Show all ${d.start.length} causes`) : null),
+      h("section", null, h("h2", null, "Layers"), h("p", {cls: "soft"}, "Read it from the bottom. A broken layer breaks what is above it."), tower,
+        d.missing.length ? [h("h2", null, "Clusters without a bundle"), d.missing.map(x => h("p", null, h("span", {cls: "sev"}, hex(x.worst || "ok"), `${x.namespace}/${x.name}`), ` ${title[x.manager]} ${x.issues ? `reports ${plural(x.issues, "problem")} with it. Collect a bundle there too.` : "reports no problem with it."}`))] : null,
+        live.length ? [h("h2", null, "Use kubectl on the bundles"), live.map(([id, x]) => x.state === "ready" ? [h("p", null, h("b", null, title[id]), " runs as a Kubernetes API on the machine of superX."), command(`export KUBECONFIG=${x.kubeconfig}`)]
+          : h("p", {cls: x.state === "failed" ? "bad" : "soft"}, `${title[id]}: ${{waiting: "waits for its turn", starting: "is starting. The import takes from some seconds to some minutes", failed: "could not be started. " + x.error, stopped: "was stopped"}[x.state]}`))] : null))]};
+}
+const s0 = c => c.source ? "Collected" : "Read";
+
+// ------------------------------------------------------------------ files of a bundle
+const colorLine = (text, words) => { const at = text.toLowerCase().indexOf(words.toLowerCase()); return at < 0 || !words ? text : [text.slice(0, at), h("mark", null, text.slice(at, at + words.length)), text.slice(at + words.length)]; };
+async function grep(arg) {
+  const out = h("div", {"aria-live": "polite"}), words = arg || S.words || "", box = h("input", {id: "g-text", type: "search", value: words, placeholder: "For example x509 or a Pod name", "aria-label": "Text to find"});
+  const only = choose("g-only", "Which clusters", [["", "All clusters"], ...S.state.clusters.map(c => [c.id, c.id])], S.grepOnly || "", v => { S.grepOnly = v; });
+  const run = async () => {
+    const q = S.words = box.value.trim();
+    if (q.length < 3) { out.replaceChildren(h("p", {cls: "empty"}, "Write at least 3 letters.")); return; }
+    out.replaceChildren(h("p", {cls: "soft"}, "Searching"));
+    try {
+      const d = await api(`grep?q=${encodeURIComponent(q)}&only=${encodeURIComponent(S.grepOnly || "")}`);
+      if (d.error) throw new Error(d.error);
+      out.replaceChildren(h("p", {cls: "soft"}, `${plural(d.hits.reduce((n, x) => n + x.count, 0), "line")} in ${plural(d.hits.length, "file")}, ${plural(d.files, "file")} searched${d.more ? ". There is more: use a longer text" : ""}.`),
+        ...d.hits.sort((a, b) => b.count - a.count).map(x => h("section", {cls: "hit"}, h("p", null, S.state.clusters.length > 1 ? h("span", {cls: "chip"}, x.cluster) : null, " ", h("button", {cls: "link", onclick: () => go(x.cluster, link(x.ref))}, x.source), h("span", {cls: "soft"}, ` ${plural(x.count, "line")}${x.count > x.lines.length ? `, the last ${x.lines.length} are shown` : ""}. `),
+          h("button", {cls: "link", onclick: () => go(x.cluster, "#/file/" + encodeURIComponent(x.file))}, "Open the file")), h("pre", null, x.lines.map(([n, t]) => [h("span", {cls: "k"}, String(n).padStart(6) + "  "), colorLine(t, q), "\n"])))));
+    } catch (e) { out.replaceChildren(h("p", {cls: "bad"}, e.message)); }
+  };
+  box.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+  const ideas = ["x509", "timeout", "denied", "no such host", "connection refused", "panic:", "level=error"];
+  return {node: [head("Search the logs", "This looks in every Pod log and every file from the nodes, in all clusters. Passwords and tokens are masked."), h("div", {cls: "tools"}, box, S.state.clusters.length > 1 ? only : null, h("button", {cls: "solid", onclick: run}, "Search")),
+    h("p", {cls: "chips"}, ideas.map(x => h("button", {cls: "chip", onclick: () => { box.value = x; run(); }}, x))), out], after: () => { if (words) run(); }};
+}
+async function files() {
+  const d = await api("files"), nodes = Object.entries(d.nodes), size = n => n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1000)) + " kB";
+  return {node: [head("Files from the nodes", `${d.source}. The collector started a Pod on each node to read them.`), nodes.length ? nodes.map(([n, list]) => h("section", null, h("h2", null, h("a", {href: link("nodes//" + n)}, n)),
+      h("div", {cls: "chips"}, list.map(x => h("a", {cls: "chip", href: "#/file/" + encodeURIComponent(x.path)}, x.name, h("span", {cls: "soft"}, size(x.size))))))) : h("p", {cls: "empty"}, "This bundle has no files from the nodes."),
+    d.problems.length ? [h("h2", null, "What the collector could not read"), h("div", {cls: "scroll"}, h("table", null, h("tbody", null, d.problems.map(([f, t]) => h("tr", null, h("td", null, f), h("td", null, t))))))] : null]};
+}
+async function file(path) {
+  const d = await api("file?path=" + encodeURIComponent(path)), out = h("pre", {cls: "tall"}, d.text), box = h("input", {id: "file-text", type: "search", placeholder: "Show only lines with", "aria-label": "Show only lines with", oninput: () => {
+    const q = box.value.toLowerCase(); out.textContent = q ? d.text.split("\n").filter(l => l.toLowerCase().includes(q)).join("\n") || "No line has this text." : d.text; }});
+  return {node: [head(path.split("/").pop(), path, box), h("p", {cls: "soft"}, "At most the last 2 MB. Passwords and tokens are masked."), out], after: () => { out.scrollTop = out.scrollHeight; }};
+}
 
 // ------------------------------------------------------------------ overview
 async function overview() {
@@ -227,7 +305,8 @@ async function issues(fp) {
   const {findings} = await api("findings"), f = S.issues;
   if (fp && !S.open.has(fp) && S.jump !== fp) { S.open.add(fp); }
   const areas = [...new Set(findings.map(x => x.area))];
-  const fits = x => inScope(x.namespace) && (!f.level || x.severity === f.level) && (!f.area || x.area === f.area) && (!f.roots || !x.causedBy.length)
+  const layers = S.state.layers || [];
+  const fits = x => inScope(x.namespace) && (!f.layer || x.layer === f.layer) && (!f.level || x.severity === f.level) && (!f.area || x.area === f.area) && (!f.roots || !x.causedBy.length)
     && (!f.text || `${x.title} ${x.summary} ${x.kind} ${x.namespace} ${x.name} ${x.id}`.toLowerCase().includes(f.text.toLowerCase()));
   const rows = h("div"), count = h("p", {cls: "soft"});
   const fill = () => {
@@ -239,6 +318,7 @@ async function issues(fp) {
   fill();
   const top = head("Issues", null, h("input", {id: "f-text", type: "search", placeholder: "Filter issues", "aria-label": "Filter issues", value: f.text, oninput: e => { f.text = e.target.value; fill(); }}),
     choose("f-level", "Severity", [["", "All severities"], ...LEVELS.map(l => [l, `${WORDS[l]} (${findings.filter(x => x.severity === l).length})`])], f.level, v => set("level", v)),
+    choose("f-layer", "Layer", [["", "All layers"], ...layers.map(l => [l.id, l.title])], f.layer || "", v => set("layer", v)),
     choose("f-area", "Area", [["", "All areas"], ...areas.map(a => [a, a])], f.area, v => set("area", v)),
     pick([["", "Everything"], ["1", "Only causes"]], f.roots ? "1" : "", v => set("roots", !!v), "Which issues"),
     h("span", {cls: "soft"}, "Report as"), ...["html", "markdown", "json"].map(x => h("a", {href: "/api/report?format=" + x, download: ""}, {html: "HTML", markdown: "Markdown", json: "JSON"}[x])));
@@ -528,8 +608,8 @@ async function learn(id) {
 }
 
 // ------------------------------------------------------------------ router
-function route() { const [, page = "overview", ...rest] = location.hash.split("/"); return [page || "overview", decodeURIComponent(rest.join("/"))]; }
-const PAGES = {overview, issues, history, map, net: paths, t: table, o: object, learn};
+function route() { const [, page, ...rest] = location.hash.split("/"); return [page || (S.state?.bundle ? "start" : "overview"), decodeURIComponent(rest.join("/"))]; }
+const PAGES = {start, grep, files, file, overview, issues, history, map, net: paths, t: table, o: object, learn};
 async function render(fresh) {
   const ticket = ++shown, [page, arg] = route(), s = S.state;
   if (!s) return;
@@ -547,18 +627,22 @@ async function render(fresh) {
   document.title = `${main.querySelector("h1")?.textContent || "Overview"} - superX`;
   if (view.after) view.after();
 }
-async function poll() {
+let timer = 0;
+async function poll(now) {
+  clearTimeout(timer);
   try {
     const s = await api("state"), was = S.state;
     S.skew = s.now - Date.now() / 1000; S.state = s;
-    frame();
-    if (s.scanId !== scanId || !was || !!was.error !== !!s.error) { scanId = s.scanId; if (s.ready) namespaces(); if (!$("dialog").open) render(); }
+    if (S.cluster !== s.id) { S.cluster = s.id; save("cluster", s.id); }
+    frame(); clusters();
+    if (now || s.scanId !== scanId || !was || !!was.error !== !!s.error) { scanId = s.scanId; if (s.ready) namespaces(); if (!$("dialog").open) render(!!now); }
   } catch (e) { $("where").replaceChildren(h("b", null, "superX does not answer"), h("span", {cls: "bad"}, "Is `superx serve` still running?")); }
-  setTimeout(poll, S.state && S.state.scanning ? 1000 : 4000);
+  timer = setTimeout(poll, S.state && S.state.scanning ? 1000 : 4000);
 }
-addEventListener("hashchange", () => { S.jump = null; $("nav").classList.remove("open"); $("menu").setAttribute("aria-expanded", "false"); $("results").hidden = true; render(true); });
+addEventListener("hashchange", () => { S.jump = null; $("nav").classList.remove("open"); $("menu").setAttribute("aria-expanded", "false"); $("results").hidden = true; if (S.quiet) S.quiet = false; else render(true); });
 $("menu").addEventListener("click", () => $("menu").setAttribute("aria-expanded", String($("nav").classList.toggle("open"))));
 main.addEventListener("click", () => $("nav").classList.remove("open"));
+$("cluster").addEventListener("change", e => { const [page] = route(); go(e.target.value, ["o", "file"].includes(page) || page === "t" ? "#/overview" : page === "issues" ? "#/issues" : location.hash || "#/"); });
 $("ns").addEventListener("change", e => { S.ns = e.target.value; save("ns", S.ns); render(); });
 $("scan").addEventListener("click", async () => { $("scan").disabled = true; $("scan").textContent = "Scanning"; await api("scan", {method: "POST", headers: {"X-SuperX": "1"}}).catch(() => {}); });
 let typing = 0;

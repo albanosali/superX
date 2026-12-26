@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from urllib.request import getproxies
 
 from . import __version__
+from .refs import read_refs
 from .routing import read_routing
 
 # name -> (path before the namespace part, plural, namespaced, optional)
@@ -78,7 +79,7 @@ _SECRET_PATTERNS = [
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
 ]
 _KEY_VALUE = re.compile(
-    r"(?i)([\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*)"
+    r"(?i)([\w.-]*(?:password|passwd|pwd|secret(?!s?[_-]?(?:ref|name|key[_-]?ref))|token|api[_-]?key|access[_-]?key)[\w.-]*[\"']?\s*[=:]\s*)"
     r"(\"[^\"]*\"|'[^']*'|[^\s,;&]+)")
 _URL_LOGIN = re.compile(r"(://[^/\s:@]*:)[^@\s/]+@")
 
@@ -100,9 +101,12 @@ def redact(text: str) -> str:
 
 
 def parse_time(value) -> datetime | None:
-    if not value:
+    """None also for a value that is no time, for example one that a support bundle has hidden."""
+    try:
+        when = datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", value).replace("Z", "+00:00"))
+    except (ValueError, TypeError, AttributeError):
         return None
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _slim(obj: dict) -> dict:
@@ -169,6 +173,9 @@ def _slim_custom(obj: dict, crd: dict) -> dict:
     routing = read_routing(crd["spec"]["group"], out["kind"], spec)
     if routing:
         out["_routing"] = routing
+    refs = read_refs(crd["spec"]["group"], out["kind"], spec)
+    if refs:
+        out["_refs"] = refs
     if changes:
         out["_specChanged"] = max(filter(None, changes), default=None)
     return out
@@ -232,6 +239,10 @@ class Cluster:
 
     @classmethod
     def load(cls, path: str) -> "Cluster":
+        from .bundle import Bundle, is_bundle
+
+        if is_bundle(path):
+            return Bundle(path).read()
         opener = gzip.open if str(path).endswith(".gz") else open
         with opener(path, "rt", encoding="utf-8") as handle:
             payload = json.load(handle)

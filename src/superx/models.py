@@ -58,6 +58,11 @@ AREAS = {
     "SEC": "Security",
     "BP": "Best practice",
     "EVT": "Events",
+    "FLUX": "Flux delivery",
+    "CAPI": "Cluster API",
+    "NKP": "NKP platform",
+    "LOG": "Logs",
+    "BUN": "Support bundle",
 }
 
 
@@ -112,6 +117,11 @@ class Finding:
     group: str = ""
     caused_by: list = field(default_factory=list)
     general_fix: bool = True
+    local: bool = True  # False on a platform where advice about kind (docker) makes no sense
+    provides: list = field(default_factory=list)  # keys of objects that this one creates: they are missing because of it
+    notes: int = 0  # so many lines at the start of `fix` are about the platform, and not about this problem
+    layer: str = "apps"
+    explains: int = 0  # so many other findings are a result of this one
     context: str = ""  # set when the user chose a kubectl context, so that the commands use it too
 
     def __post_init__(self):
@@ -135,7 +145,7 @@ class Finding:
 
     def keys(self) -> set:
         """All objects that this finding is about."""
-        return {self.key} | set(self.affected)
+        return {self.key} | set(self.affected) | set(self.provides)
 
     def render(self, text: str) -> str:
         """Fill in {ns}, {name}, {pod}, {container} and {node}."""
@@ -161,7 +171,7 @@ class Finding:
         return [self.render(s) for s in self.knowledge.diagnose]
 
     def fix_steps(self) -> list:
-        general = self.knowledge.fix if self.general_fix else []
+        general = [s for s in self.knowledge.fix if self.local or "With kind" not in s] if self.general_fix else []
         return [clean(s) for s in [*map(self.with_context, self.fix), *map(self.render, general)]]
 
     def verify_steps(self) -> list:
@@ -192,6 +202,8 @@ class Finding:
             "log": self.log,
             "affected": self.affected_names(),
             "causedBy": self.caused_by,
+            "layer": self.layer,
+            "explains": self.explains,
             "explanation": {"what": k.what, "how": k.how, "commonCauses": k.causes},
             "diagnose": self.diagnose_steps(),
             "fix": self.fix_steps(),

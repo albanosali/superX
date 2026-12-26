@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--no-custom", action="store_true", help="do not look at CRDs and custom resources (faster on very large clusters)")
 
     p = commands.add_parser("scan", parents=[connection], help="check the cluster and print a report")
-    p.add_argument("--from-snapshot", metavar="FILE", help="check a saved snapshot instead of a live cluster")
+    p.add_argument("--from-snapshot", metavar="FILE", help="check a saved snapshot or a support bundle instead of a live cluster")
     group = p.add_argument_group("what to check")
     group.add_argument("--only", type=check_ids, default=[], metavar="IDS", help="only these checks or areas, for example POD,NET-DNS")
     group.add_argument("--skip", type=check_ids, default=[], metavar="IDS", help="leave out these checks or areas, for example BP,SEC")
@@ -87,9 +87,8 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--no-color", action="store_true", help="no colors (also with the NO_COLOR variable)")
     group.add_argument("--fail-on", choices=LEVELS, help="exit with code 1 if there is a finding of this level or higher (for CI)")
 
-    p = commands.add_parser("serve", parents=[connection], help="run the web dashboard with history")
-    p.add_argument("--from-snapshot", metavar="FILE", help="show a saved snapshot instead of a live cluster")
-    group = p.add_argument_group("web server")
+    web = argparse.ArgumentParser(add_help=False)
+    group = web.add_argument_group("web server")
     group.add_argument("--host", default="0.0.0.0", metavar="ADDRESS",
                        help="address to listen on (default: 0.0.0.0 = every address of this machine; 127.0.0.1 = only this machine)")
     group.add_argument("--port", type=port_number, default=8088, help="port (default: 8088)")
@@ -97,22 +96,48 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--no-auth", action="store_true", help="no sign-in; everybody who can reach the port sees the cluster")
     group.add_argument("--tls-cert", metavar="FILE", help="certificate file for https")
     group.add_argument("--tls-key", metavar="FILE", help="key file for https")
+    group.add_argument("--data-dir", metavar="DIR", help="folder for the history and the token (default: ~/.local/share/superx)")
+
+    p = commands.add_parser("serve", parents=[connection, web], help="run the web dashboard with history")
+    p.add_argument("--from-snapshot", metavar="FILE", help="show a saved snapshot or a support bundle instead of a live cluster")
     group = p.add_argument_group("scans and history")
     group.add_argument("--interval", type=interval, default=60, metavar="SEC", help="seconds between two scans, 10 or more (default: 60)")
     group.add_argument("--retention", type=positive, default=30, metavar="DAYS", help="days to keep the history (default: 30)")
-    group.add_argument("--data-dir", metavar="DIR", help="folder for the history and the token (default: ~/.local/share/superx)")
     group.add_argument("--skip", type=check_ids, default=[], metavar="IDS", help="leave out these checks or areas, for example BP,SEC")
     group.add_argument("--exclude-namespace", action="append", type=comma, metavar="NS", help="leave out findings of these namespaces")
     group.add_argument("--no-logs", action="store_true", help="do not read container logs during the scans")
 
+    p = commands.add_parser("bundle", parents=[web], help="find the problems in support bundles (nkp diagnose), one or several clusters together",
+                            description="Reads support bundles that `nkp diagnose` has made, for example of the management cluster and of its workload clusters. "
+                                        "Prints where to start, then opens the dashboard. No cluster is needed.")
+    p.add_argument("bundles", nargs="+", metavar="BUNDLE", help="archive (.tar.gz, .tgz, .tar) or unpacked folder; one for each cluster")
+    p.add_argument("-q", "--quiet", action="store_true", help="no progress messages")
+    group = p.add_argument_group("engine")
+    group.add_argument("--engine", choices=["auto", "direct", "live"], default="auto",
+                       help="direct = superX reads the files (seconds). live = start a Kubernetes API from each bundle with troubleshoot-live and read that. "
+                            "auto = show the direct result at once, and start the APIs in the background if troubleshoot-live is installed (default)")
+    group.add_argument("--troubleshoot-live", metavar="FILE", help="the program troubleshoot-live (default: $TROUBLESHOOT_LIVE or the one in PATH)")
+    group.add_argument("--kubeconfig-dir", metavar="DIR", default=".", help="folder for the kubeconfig files of the started APIs (default: this folder)")
+    group.add_argument("--live-timeout", type=positive, default=900, metavar="SEC", help="time limit for the start of one API (default: 900)")
+    group = p.add_argument_group("report")
+    group.add_argument("--no-dashboard", action="store_true", help="print the report and stop")
+    group.add_argument("-o", "--output", choices=["text", "markdown", "json", "html"], default="text", help="report format (default: text). Any other format needs --no-dashboard or -f")
+    group.add_argument("-f", "--file", metavar="FILE", help="write the report to this file")
+    group.add_argument("--limit", type=positive, default=10, metavar="N", help="text: number of causes to show (default: 10)")
+    group.add_argument("--full", action="store_true", help="text: add the full report of every cluster")
+    group.add_argument("--no-color", action="store_true", help="no colors")
+    group.add_argument("--fail-on", choices=LEVELS, help="with --no-dashboard: exit with code 1 if there is a finding of this level or higher")
+    group.add_argument("--skip", type=check_ids, default=[], metavar="IDS", help="leave out these checks or areas, for example BP,SEC")
+    group.add_argument("--exclude-namespace", action="append", type=comma, metavar="NS", help="leave out findings of these namespaces")
+
     p = commands.add_parser("path", parents=[connection], help="show the way of the traffic to or from one object, with all ports")
     p.add_argument("target", help="for example service/web, ingress/shop, gateway/public, httproute/shop, ingressroute/shop or httpproxy/shop (needs -n)")
-    p.add_argument("--from-snapshot", metavar="FILE", help="use a saved snapshot instead of a live cluster")
+    p.add_argument("--from-snapshot", metavar="FILE", help="use a saved snapshot or a support bundle instead of a live cluster")
     p.add_argument("-o", "--output", choices=["text", "json"], default="text", help="format (default: text)")
     p.add_argument("--no-color", action="store_true", help="no colors")
 
     p = commands.add_parser("validate", parents=[connection], help="test if superX works completely on this cluster and platform")
-    p.add_argument("--from-snapshot", metavar="FILE", help="use a saved snapshot instead of a live cluster")
+    p.add_argument("--from-snapshot", metavar="FILE", help="use a saved snapshot or a support bundle instead of a live cluster")
     p.add_argument("-o", "--output", choices=["text", "json"], default="text", help="format (default: text)")
 
     p = commands.add_parser("snapshot", parents=[connection], help="save the state of the cluster to a file for a later scan")
@@ -213,6 +238,14 @@ def command_serve(args) -> int:
         "skip": args.skip, "exclude_namespaces": flat(args.exclude_namespace), "logs": not args.no_logs})
 
 
+def command_bundle(args) -> int:
+    from .bundles import command
+
+    if bool(args.tls_cert) != bool(args.tls_key):
+        raise ValueError("--tls-cert and --tls-key must be used together")
+    return command(args)
+
+
 def command_path(args) -> int:
     from .validate import find_path, path_text
 
@@ -291,7 +324,7 @@ def report_connection_problem(problem, args) -> None:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    command = {"scan": command_scan, "serve": command_serve, "snapshot": command_snapshot, "path": command_path, "validate": command_validate, "rbac": command_rbac, "explain": command_explain, "checks": command_checks}[args.command]
+    command = {"scan": command_scan, "serve": command_serve, "bundle": command_bundle, "snapshot": command_snapshot, "path": command_path, "validate": command_validate, "rbac": command_rbac, "explain": command_explain, "checks": command_checks}[args.command]
     try:
         return command(args)
     except ConnectionProblem as problem:

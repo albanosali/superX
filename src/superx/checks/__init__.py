@@ -29,4 +29,4 @@ def check(*ids, needs=()):
     return register
 
 
-from . import config, control_plane, custom, network, nodes, pods, security, storage, workloads  # noqa: E402,F401
+from . import config, control_plane, custom, logs, network, nodes, platform, pods, security, storage, workloads  # noqa: E402,F401

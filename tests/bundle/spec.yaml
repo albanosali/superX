@@ -1,0 +1,25 @@
+# The same collectors that NKP uses. The names of the folders are the ones that troubleshoot-live expects.
+apiVersion: troubleshoot.sh/v1beta2
+kind: SupportBundle
+metadata: {name: nkp-like}
+spec:
+  collectors:
+    - clusterInfo: {}
+    - clusterResources: {}
+    - allLogs: {name: pod-logs, namespaces: ["*"]}
+    - execCopyFromHost:
+        name: node-diagnostics
+        namespace: kube-system
+        image: busybox:1.36
+        pauseImage: busybox:1.36
+        timeout: 60s
+        daemonSetTimeout: 120s
+        command: ["/bin/sh", "-c"]
+        args:
+          - |
+            df > /output/df; cp /host/etc/kubernetes/manifests/etcd.yaml /output/etcd.txt 2>/dev/null
+            chroot /host journalctl -u kubelet --no-pager -n 500 > /output/journalctl_kubelet
+            chroot /host sh -c 'kubeadm certs check-expiration 2>/dev/null' > /output/certs_expiration_kubeadm; true
+        includeControlPlane: true
+        privileged: true
+        extractArchive: true

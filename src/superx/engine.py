@@ -8,7 +8,9 @@ from dataclasses import dataclass, field
 from .checks import CHECKS
 from .checks.config import leftover_events
 from .checks.custom import inventory
-from .models import AREAS, Finding, Severity, catalog, clean
+from .checks.platform import hints
+from .layers import triage
+from .models import AREAS, Finding, Severity, catalog, clean, key
 from .platform import advice, detect, managed_by
 
 # These findings describe a result. The real cause is another finding, if there is one.
@@ -16,11 +18,16 @@ SYMPTOMS = {"WORK-DEPLOYMENT", "WORK-STATEFULSET", "WORK-DAEMONSET", "NET-NO-REA
             "CP-APISERVICE", "CP-WEBHOOK", "CP-LEASE", "CFG-NS-TERMINATING", "POD-UNSCHEDULABLE", "POD-NO-SCHEDULER",
             "POD-TERMINATING", "POD-EVICTED", "POD-SANDBOX", "POD-VOLUME-MOUNT", "WORK-CREATE-FAILED", "WORK-HPA",
             "WORK-PDB", "NET-INGRESS-BACKEND", "STOR-PVC-PENDING", "STOR-ATTACH", "CP-COMPONENT", "POD-CREATING-STUCK",
-            "CR-UNHEALTHY", "CR-TERMINATING", "CR-NOT-RECONCILED", "CRD-TERMINATING", "CRD-CONVERSION"}
-NOT_A_CAUSE = {"BP", "SEC", "EVT"}
+            "CR-UNHEALTHY", "CR-TERMINATING", "CR-NOT-RECONCILED", "CRD-TERMINATING", "CRD-CONVERSION", "NET-LB-PENDING", "POD-CONFIG-ERROR", "CFG-MISSING-REF",
+            "FLUX-SOURCE", "FLUX-KUSTOMIZATION", "FLUX-RELEASE", "CAPI-CLUSTER", "CAPI-CONTROL-PLANE", "CAPI-MACHINE", "CAPI-POOL", "CAPI-INFRA", "NKP-CLUSTER-LINK"}
+CHAINS = {"FLUX-KUSTOMIZATION", "FLUX-RELEASE", "CAPI-POOL", "CAPI-INFRA"}  # here one object can wait for another one of the same type
+# These facts about a node break only some things. Do not blame them for everything that runs there.
+ONLY_FOR = {"NODE-CORDONED": {"POD-UNSCHEDULABLE"}, "NODE-DISK-FULL": {"POD-EVICTED", "POD-SANDBOX"}, "NODE-OVERCOMMIT": {"POD-UNSCHEDULABLE", "POD-EVICTED"},
+            "NODE-POD-CAPACITY": {"POD-UNSCHEDULABLE", "POD-SANDBOX"}, "NODE-CERT-EXPIRY": set(), "NODE-CLOCK": set()}
+NOT_A_CAUSE = {"BP", "SEC", "EVT", "BUN"}
 
 # Findings about the platform stay visible when the scan is limited to some namespaces.
-PLATFORM = {"CP", "NODE", "CRD"}
+PLATFORM = {"CP", "NODE", "CRD", "LOG", "BUN"}
 PLATFORM_IDS = {"NET-DNS", "NET-CNI", "NET-PROXY"}
 
 LOG_HINTS = [
@@ -53,6 +60,7 @@ class Report:
     custom: list = field(default_factory=list)  # one row for each CRD
     broken: dict = field(default_factory=dict)  # check -> error inside superX
     platform: object = None
+    layers: list = field(default_factory=list)
 
     def worst(self):
         return max((f.severity for f in self.findings), default=None)
@@ -93,9 +101,11 @@ def link_causes(findings) -> None:
             continue
         for dependency in item.depends:
             for other in by_key.get(dependency, []):
-                if other.id == "NODE-CORDONED" and item.id != "POD-UNSCHEDULABLE":
-                    continue  # a cordon stops only the placement of new Pods
-                if other is item or other.id == item.id or other.knowledge.area in NOT_A_CAUSE or other.severity <= Severity.INFO:
+                if item.id not in ONLY_FOR.get(other.id, SYMPTOMS):
+                    continue
+                if other.knowledge.area == "LOG" and not dependency.startswith("Logs/"):
+                    continue  # a line in the log of a Pod does not prove that it broke the Pod
+                if other is item or other.id == item.id and item.id not in CHAINS or other.knowledge.area in NOT_A_CAUSE or other.severity <= Severity.INFO:
                     continue
                 if other in causes.get(id(item), []) or reaches(other, item, set()):
                     continue  # never two findings that blame each other
@@ -109,6 +119,20 @@ def link_causes(findings) -> None:
         for item in findings:
             for other in causes.get(id(item), []):
                 other.severity = max(other.severity, item.severity)
+
+
+_MISSING = re.compile(r'\b(configmap|secret) "?([a-z0-9][\w.-]*)"?(?:,? which does not exist| does not exist| not found)', re.I)
+
+
+def missing_objects(findings) -> None:
+    """A Pod that waits for a Secret depends on whatever should create the Secret."""
+    for item in findings:
+        if item.knowledge.area not in ("POD", "CFG"):
+            continue
+        for text in [item.summary, *item.evidence]:
+            for kind, name in _MISSING.findall(text):
+                item.depends.append(key("Secret" if kind.lower() == "secret" else "ConfigMap", item.namespace, name))
+                item.fix[:0] = [h for h in hints([f"{kind} {name}"], item.namespace, item.name) if h.startswith("NKP") and h not in item.fix]
 
 
 def drop_repeated_references(findings) -> list:
@@ -166,12 +190,17 @@ def scan(cluster, only=(), skip=(), min_severity=Severity.INFO, exclude_namespac
         findings += leftover_events(cluster, findings)
     elif selected("EVT-WARNING", only, skip):
         skipped["EVT-WARNING"] = f"events: {cluster.errors.get('events', 'not collected')}"
+    missing_objects(findings)
     link_causes(findings)
 
     for item in findings:
         notes = advice(cluster, item)
+        item.local = detect(cluster).id in ("vanilla", "kind")
+        if not item.local:
+            item.fix = [s for s in item.fix if "kind load" not in s]
         owner = managed_by(cluster, find_object(cluster, item)) if item.kind != "Namespace" and item.knowledge.area not in ("EVT", "CP") else None
-        item.fix[:0] = [*notes, *([owner] if owner else [])]
+        notes += [owner] if owner else []
+        item.fix[:0], item.notes = notes, len(notes)
 
     chosen = set(cluster.meta.get("selected") or [])
 
@@ -195,7 +224,9 @@ def scan(cluster, only=(), skip=(), min_severity=Severity.INFO, exclude_namespac
     counts = {name: len(cluster.list(name)) for name in ("nodes", "namespaces", "pods", "deployments", "services")}
     if custom:
         counts["CRDs"], counts["custom objects"] = len(custom), sum(row["objects"] for row in custom)
-    return Report(shown, cluster.meta, skipped, counts, len(findings) - len(shown), dict(cluster.errors), custom, broken, detect(cluster))
+    report = Report(shown, cluster.meta, skipped, counts, len(findings) - len(shown), dict(cluster.errors), custom, broken, detect(cluster))
+    triage(cluster, report)
+    return report
 
 
 def find_object(cluster, finding):

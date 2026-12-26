@@ -20,7 +20,8 @@ def services(c):
                 and c.age(meta.get("creationTimestamp")) > 120:
             yield Finding("NET-LB-PENDING", "Service", ns, name,
                           f"The external address has been pending for {duration(c.age(meta['creationTimestamp']))}.",
-                          evidence=[f"loadBalancerClass: {spec.get('loadBalancerClass') or 'not set'}"])
+                          evidence=[f"loadBalancerClass: {spec.get('loadBalancerClass') or 'not set'}"],
+                          depends=[key("IPAddressPool", o["metadata"].get("namespace"), o["metadata"]["name"]) for o in c.list("customresources") if o["kind"] == "IPAddressPool"])
         selector = spec.get("selector")
         if not selector or spec.get("type") == "ExternalName":
             continue

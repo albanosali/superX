@@ -8,6 +8,7 @@ from ..models import Finding, Severity, clean, key
 from ..util import condition, duration, event_time, events_for, short
 from . import check
 from .control_plane import ready_endpoints
+from .platform import depends_on, extra, hints, special_id
 
 SETTLE = 120  # seconds that an operator gets before a state counts as a problem
 # The Gateway API has its own check with better explanations.
@@ -19,12 +20,13 @@ GOOD_WHEN_TRUE = re.compile(
     r"released|applied|succeeded|scheduled|configready|infrastructureready|controlplaneready)$|(ready|available|healthy|succeeded|valid)$", re.I)
 NEGATED = re.compile(r"^(not|un|in(?=valid))", re.I)
 # ... and conditions where True is bad.
-BAD_WHEN_TRUE = re.compile(r"(failed|failure|error|degraded|stalled|invalid|conflict|denied|unhealthy|unavailable|blocked|pressure|corrupted|notready)$", re.I)
+BAD_WHEN_TRUE = re.compile(r"(failed|failure|error|degraded|stalled|offline|invalid|conflict|denied|unhealthy|unavailable|blocked|pressure|corrupted|notready)$", re.I)
 # Reasons that describe normal waiting or a state that somebody wanted
 INTENDED = re.compile(r"suspend|disabled|paused|dryrun|scaledtozero|deactivated", re.I)
 
 BAD_STATES = {"failed", "failure", "error", "errored", "degraded", "faulted", "unhealthy", "invalid", "lost", "outofsync", "health_err", "health_warn",
               "rejected", "denied", "notready", "missing", "crashloopbackoff", "unavailable", "broken", "stalled"}
+WRITES_NO_STATUS = {"IPAddressPool", "L2Advertisement", "BGPAdvertisement"}  # MetalLB has the field, but many versions never fill it
 MILD_STATES = {"health_warn", "outofsync"}
 WAITING_STATES = {"pending", "unknown", "waiting", "creating", "provisioning", "installing", "initializing"}
 STATE_FIELDS = {"phase", "state", "health", "status", "robustness", "healthstatus", "syncstatus"}
@@ -115,6 +117,9 @@ def make(c, crd, obj, check_id, summary, evidence, **more):
     if events:
         evidence = [*evidence, f"event ({duration(c.age(event_time(events[0])))} ago) {events[0].get('reason')}: {events[0].get('message')}"]
     owned = owned_by(c).get(meta.get("uid"), [])
+    creates = (obj.get("_refs") or {}).get("creates")
+    if creates is not None:
+        more["provides"] = [key("Secret", meta.get("namespace"), creates or meta["name"])]
     return Finding(check_id, obj["kind"], meta.get("namespace"), meta["name"], summary, evidence=[f"CRD: {crd['metadata']['name']}", *evidence],
                    variables={"kind": crd["metadata"]["name"]}, depends=[*owned, *more.pop("depends", [])], **more)
 
@@ -167,7 +172,8 @@ def wants_rest(obj) -> bool:
     return bool((obj.get("spec") or {}).get("suspend") or (obj.get("spec") or {}).get("paused"))
 
 
-@check("CR-UNHEALTHY", "CR-TERMINATING", "CR-NOT-RECONCILED", "CR-POLICY-REPORT", needs=["customresourcedefinitions", "customresources"])
+@check("CR-UNHEALTHY", "CR-TERMINATING", "CR-NOT-RECONCILED", "CR-POLICY-REPORT", "FLUX-SOURCE", "FLUX-KUSTOMIZATION", "FLUX-RELEASE", "CAPI-CLUSTER",
+       "CAPI-CONTROL-PLANE", "CAPI-MACHINE", "CAPI-POOL", "CAPI-INFRA", "NKP-CLUSTER-LINK", needs=["customresourcedefinitions", "customresources"])
 def objects(c):
     for crd in c.list("customresourcedefinitions"):
         silent = []
@@ -196,15 +202,18 @@ def objects(c):
                 problems = read_states(c, obj)
             if problems:
                 problems.sort(key=lambda p: -p[0])
-                yield make(c, crd, obj, "CR-UNHEALTHY", f"{obj['kind']} reports: {problems[0][1][:160]}", [t for _, t in problems[:6]],
-                           severity=problems[0][0])
+                texts, special = [t for _, t in problems[:6]], special_id(crd)
+                evidence = texts + (extra(c, obj, special) if special else [])
+                found_hints = hints([*evidence, *(str(e.get("message")) for e in events_for(c, obj["kind"], meta.get("namespace"), meta["name"])[:3])], meta.get("namespace"), meta["name"])
+                yield make(c, crd, obj, special or "CR-UNHEALTHY", f"{obj['kind']} reports: {problems[0][1][:200]}", evidence,
+                           severity=problems[0][0], fix=found_hints, depends=depends_on(c, obj, special) if special else [])
                 continue
             seen, wanted = (status or {}).get("observedGeneration"), meta.get("generation")
             changed = c.age(obj.get("_specChanged") or meta.get("creationTimestamp"))
             if isinstance(seen, int) and isinstance(wanted, int) and seen < wanted and changed > 5 * SETTLE:
                 yield make(c, crd, obj, "CR-NOT-RECONCILED", "The operator has not worked on the last change.",
                            [f"generation: {wanted}, observedGeneration: {seen}", f"last change of the spec: {duration(changed)} ago"])
-            elif has_status and not status and c.age(meta.get("creationTimestamp")) > 5 * SETTLE:
+            elif has_status and not status and obj["kind"] not in WRITES_NO_STATUS and c.age(meta.get("creationTimestamp")) > 5 * SETTLE:
                 silent.append(obj)
         if silent:
             # If other objects of the type have a status, the operator works and these were forgotten.
