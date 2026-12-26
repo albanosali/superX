@@ -83,7 +83,7 @@ kind: HTTPRoute
 metadata: {name: shop, namespace: superx-net}
 spec:
   parentRefs: [{name: public}]
-  hostnames: [shop.example.test]
+  hostnames: [route.example.test]
   rules:
   - matches: [{path: {type: PathPrefix, value: /}}]
     backendRefs: [{name: web, port: 8080}]

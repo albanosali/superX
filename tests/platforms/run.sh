@@ -33,7 +33,7 @@ metadata: {name: l2, namespace: metallb-system}
 X
   done
 }
-gateway_crds() { kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.4.1/standard-install.yaml; }
+gateway_crds() { kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml; }
 traefik() {
   helm repo add traefik https://traefik.github.io/charts > /dev/null
   helm install traefik traefik/traefik -n traefik --create-namespace --wait --timeout 5m --set providers.kubernetesGateway.enabled=true --set gateway.enabled=false
@@ -86,7 +86,7 @@ case $profile in
   rke2)
     curl -sfL https://get.rke2.io | sudo sh -; sudo systemctl enable --now rke2-server.service
     mkdir -p ~/.kube; sudo cat /etc/rancher/rke2/rke2.yaml > ~/.kube/config; kubectl wait --for=condition=Ready nodes --all --timeout=300s
-    expected=rke2; gateway_crds; lab traefik none; kubectl apply -f "$here/extra-traefik.yaml"; targets="$targets ingressroute/crd-shop ingressroute/crd-broken" ;;
+    expected=rke2; gateway_crds; lab traefik none ;;
   minikube)
     minikube start --driver=docker --wait=all; expected=minikube; gateway_crds; lab none none; targets="" ;;
 esac

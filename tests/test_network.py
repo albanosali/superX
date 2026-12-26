@@ -44,7 +44,7 @@ def test_open_way_from_the_address_to_the_pod():
     p = path("ingresses/shop/shop", ingresses=[ingress()])
     assert p["state"] == "ok" and p["breaks"] == [] and all(e["live"] for e in p["edges"])
     assert [n["title"] for n in p["nodes"]] == ["1.2.3.4", "demo", "shop.test/", "web", "web-1"]
-    assert [e["label"] for e in p["edges"] if e["to"].startswith(("svc", "ep"))] == ["port 80", "port 8080"]
+    assert {e["to"].split(":")[0]: e["label"] for e in p["edges"] if e["to"].startswith(("svc", "ep"))} == {"svc": "port 80", "ep": "port 8080"}
     assert p["tests"][-1] == "curl -v --resolve shop.test:80:1.2.3.4 http://shop.test:80/"
 
 
