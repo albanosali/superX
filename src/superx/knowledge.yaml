@@ -2150,7 +2150,7 @@ LOG-ETCD-SPACE:
   - https://etcd.io/docs/v3.5/op-guide/maintenance/
 LOG-ETCD-SLOW:
   title: etcd is slow
-  severity: high
+  severity: medium
   what: etcd writes again and again that its disk or its network is too slow. The API server becomes slow, and leaders change without need.
   how: etcd saves every change to the disk before it answers. This must take less than about 10 milliseconds. A slow disk or a busy network between the members delays every request in the cluster.
   causes:

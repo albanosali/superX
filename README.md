@@ -38,6 +38,7 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
 - [First scan](#first-scan)
 - [Usage](#usage)
 - [Dashboard](#dashboard)
+- [Support bundles (nkp diagnose)](#support-bundles-nkp-diagnose)
 - [Traffic paths](#traffic-paths)
 - [Platforms](#platforms)
 - [Options](#options)
@@ -55,6 +56,8 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
 - Python 3.10 or newer
 - `git` for the installation
 - A kubeconfig that works. Test it with `kubectl get nodes`.
+
+- For support bundles: no cluster and no kubeconfig are needed.
 
 superX runs on your computer. It does not install anything in the cluster.
 
@@ -242,6 +245,90 @@ journalctl -u superx | head -20     # shows the addresses with the token
 
 To watch several clusters, start one `superx serve` for each, with a different `--context` and `--port`.
 
+## Support bundles (nkp diagnose)
+
+superX can examine a cluster that you cannot reach. It reads the archive that `nkp diagnose` writes (or `dkp diagnose`, or any [troubleshoot.sh](https://troubleshoot.sh) bundle) and tells you where to start.
+
+```bash
+# 1. On a machine with access: one bundle for each cluster
+nkp diagnose --kubeconfig management.conf --bundle-name-prefix mgmt-
+nkp diagnose --kubeconfig prod-1.conf --bundle-name-prefix prod-1-
+
+# 2. Anywhere: give all bundles to superX
+superx bundle mgmt-support-bundle-*.tar.gz prod-1-support-bundle-*.tar.gz
+```
+
+The terminal shows the causes at once, then the dashboard opens with all clusters:
+
+```text
+START HERE (causes only, the most serious first, then the lowest layer)
+
+ 1. CRITICAL  Prism Central refuses the login  [LOG-PRISM-LOGIN]
+    nkp-mgmt | Infrastructure | Deployment capx-system/capx-controller-manager
+    40 lines in its log, the last one 57s before the bundle was made.
+    It explains 5 other problems.
+    Fix: Test the user and password in the Prism Central console.
+
+ 2. CRITICAL  A node has stopped reporting  [NODE-UNKNOWN]
+    prod-1 | Nodes | Node prod-1-md-0-w2
+    In nkp-mgmt: Machine team-a/prod-1-md-0-w2. This is the machine of that node on the management cluster. Look at both.
+```
+
+![Start here: the causes on the left, the layers of every cluster on the right](docs/bundle.png)
+
+You can try it without a cluster. This writes two invented bundles and opens them:
+
+```bash
+git clone https://github.com/albanosali/superX.git && cd superX
+python3 tests/bundles.py /tmp/bundles
+superx bundle /tmp/bundles/*.tar.gz
+```
+
+### How it finds the start
+
+- **Layers.** Infrastructure, nodes, control plane, network, storage, platform services, sign-in, applications. A broken layer breaks what is above it. Of two equally serious causes, the lower layer comes first.
+- **Chains.** superX follows the references: Kustomization → HelmRelease → Pod → Secret → the object that should have created the Secret. The list shows only the end of the chain.
+- **Clusters together.** superX sees which bundle is the management cluster, and connects a node of a workload cluster to its Machine there. It also names the clusters that have no bundle.
+- **All logs.** It searches every Pod log and node file for lines with one clear meaning: refused logins at Prism Central, etcd without space, wrong clocks, expired certificates, full disks and more. Lines older than one day do not count.
+- **Every custom resource.** It reads every object of every CRD, as in a live cluster.
+
+### New pages in the dashboard
+
+| Page | What it shows |
+|---|---|
+| Start here | The causes of all clusters in the order of repair, and the layers of each cluster. Select a cell to see its issues. |
+| Search the logs | Finds a text in all Pod logs and node files of all clusters. |
+| Files from the nodes | What the collector took from each node, and what it could not read. |
+
+With several bundles, choose the cluster at the top of the page. All ages are counted from the moment when the bundle was made.
+
+### Use kubectl on a bundle
+
+superX works with [troubleshoot-live](https://github.com/mhrabovcin/troubleshoot-live). This program starts a real kube-apiserver and etcd on your computer and loads the bundle into it.
+
+1. Download it from its [releases page](https://github.com/mhrabovcin/troubleshoot-live/releases) and put it in a folder of your PATH.
+2. Start `superx bundle` as before. superX starts one API for each bundle in the background, reads the cluster again from that API, and prints the kubeconfig:
+
+```text
+  kubectl   prod-1 is ready: export KUBECONFIG=/home/me/prod-1.kubeconfig
+```
+
+superX does this work for you: it replaces the hidden values (`***HIDDEN***`) that would stop the import, chooses free ports, raises the limit of open files, and stops all servers at the end (Ctrl+C).
+
+troubleshoot-live downloads kube-apiserver and etcd at the first start, so it needs the internet once for each Kubernetes version. Without internet, superX still finds the same problems: it then reads the files itself.
+
+| `--engine` | What happens |
+|---|---|
+| `auto` (default) | The result of the files at once. The APIs start in the background if troubleshoot-live is installed. |
+| `direct` | Only the files. The fastest way. |
+| `live` | With `--no-dashboard`: wait for the API and make the report from it. |
+
+### What a bundle does not have
+
+- **Autoscalers and API services** are not collected, so these checks are listed as not checked.
+- **Secrets**: a bundle has only some of them. superX does not report a Secret as missing just because it is not in the bundle. It needs an event or a message that says so.
+- **No controllers run** in the API of troubleshoot-live. You can read, but a Pod that you create there never starts.
+
 ## Traffic paths
 
 ![The way of the traffic from the address to the Pods](docs/traffic-path.png)
@@ -335,6 +422,7 @@ If you run it on AKS, Tanzu, NKP, EKS, GKE or OpenShift, please share the result
 |---|---|
 | `superx scan` | Check the cluster and print a report |
 | `superx serve` | Run the web dashboard with history |
+| `superx bundle FILE...` | Find the problems in support bundles of one or several clusters |
 | `superx path KIND/NAME` | Show the way of the traffic to or from one object |
 | `superx validate` | Test superX itself on this cluster |
 | `superx snapshot FILE` | Save the state of the cluster to a file |
@@ -391,6 +479,26 @@ If you run it on AKS, Tanzu, NKP, EKS, GKE or OpenShift, please share the result
 | `--skip IDS`, `--exclude-namespace NS`, `--no-logs` | Same as for `scan` | |
 | `--from-snapshot FILE` | Show a saved snapshot, for example in a training | off |
 
+### Support bundles (`bundle`)
+
+| Option | Meaning | Default |
+|---|---|---|
+| `BUNDLE...` | Archives (`.tar.gz`, `.tgz`, `.tar`) or unpacked folders, one for each cluster | needed |
+| `--engine NAME` | `auto`, `direct` or `live`. See [Use kubectl on a bundle](#use-kubectl-on-a-bundle). | `auto` |
+| `--troubleshoot-live FILE` | The program troubleshoot-live. The variable `TROUBLESHOOT_LIVE` works too. | the one in PATH |
+| `--kubeconfig-dir DIR` | Folder for the kubeconfig files | this folder |
+| `--live-timeout SEC` | Time limit for the start of one API | 900 |
+| `--no-dashboard` | Print the report and stop | off |
+| `-o`, `--output FORMAT` | `text`, `markdown`, `json` or `html` (no dashboard then) | `text` |
+| `-f`, `--file FILE` | Write the report to a file. With `html` and several bundles you get one file for each cluster. | screen |
+| `--limit N` | Text: number of causes | 10 |
+| `--full` | Text: add the full report of every cluster | off |
+| `--fail-on LEVEL` | Exit code 1 if there is a finding of this level or higher (without the dashboard) | off |
+| `--host`, `--port`, `--token`, `--no-auth`, `--tls-cert`, `--tls-key`, `--data-dir` | Same as for `serve` | |
+| `--skip IDS`, `--exclude-namespace NS`, `-q`, `--no-color` | Same as for `scan` | |
+
+`superx scan`, `path`, `validate` and `serve` read a bundle too: `superx path service/web -n shop --from-snapshot bundle.tar.gz`.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -401,12 +509,12 @@ If you run it on AKS, Tanzu, NKP, EKS, GKE or OpenShift, please share the result
 
 ## What superX checks
 
-80 checks in 12 areas. [docs/CHECKS.md](docs/CHECKS.md) explains every one of them.
+108 checks in 17 areas. [docs/CHECKS.md](docs/CHECKS.md) explains every one of them.
 
 | Area | Examples |
 |---|---|
 | `CP` Control plane | API server health and certificate, etcd, scheduler and controller manager, extension APIs, admission webhooks |
-| `NODE` Nodes | NotReady, no heartbeat, memory or disk pressure, cordoned, full, version skew |
+| `NODE` Nodes | NotReady, no heartbeat, memory or disk pressure, cordoned, full, version skew, wrong clock, certificates that expire |
 | `POD` Pods | CrashLoopBackOff, OOMKilled, image pull, probes, Pending, volumes, sandbox and CNI errors, init containers, Terminating |
 | `WORK` Workloads | Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, autoscaling, disruption budgets, Pods rejected by quota or policy |
 | `NET` Network | Services without endpoints, wrong ports, CoreDNS, kube-proxy, CNI, Ingress, Gateway API, NetworkPolicy that blocks DNS |
@@ -414,6 +522,11 @@ If you run it on AKS, Tanzu, NKP, EKS, GKE or OpenShift, please share the result
 | `CFG` Configuration | Missing ConfigMaps, Secrets and ServiceAccounts, stuck namespaces, quotas |
 | `CRD` Custom resource definitions | Not active, name conflicts, stuck deletion, conversion webhook, old stored versions |
 | `CR` Custom resources | Every object of every CRD: not ready, failed, stuck, not processed by its operator |
+| `FLUX` Flux delivery | Sources, Kustomizations and HelmReleases that fail or wait for each other |
+| `CAPI` Cluster API | Clusters, control planes, node pools, machines, and the Nutanix provider (CAPX) |
+| `NKP` NKP platform | The connection from the management cluster to its clusters (Kommander, KubeFed) |
+| `LOG` Logs | Support bundles only: known problems in all Pod logs and node files |
+| `BUN` Support bundle | What the collector could not read |
 | `SEC` Security | Access for anonymous users, cluster-admin for applications, privileged containers |
 | `BP` Best practice | Missing requests, limits and probes, `latest` images, Pods without a controller |
 | `EVT` Events | Warnings that no other check explains, so that nothing is hidden |
@@ -491,17 +604,20 @@ kind delete cluster --name superx-lab
 
 - superX sends requests only to your API server. The dashboard loads nothing from the internet.
 - From ConfigMaps and Secrets it requests only the metadata, never the content.
-- It removes the values of environment variables and the spec of custom resources before it keeps an object. For the route types of Traefik, Contour, Istio and the Gateway API it keeps only hosts, paths, ports and the names of Services, Gateways and TLS Secrets.
+- It removes the values of environment variables and the spec of custom resources before it keeps an object. For the route types of Traefik, Contour, Istio and the Gateway API it keeps only hosts, paths, ports and the names of Services, Gateways and TLS Secrets. For Flux, Cluster API, Kommander and MetalLB it keeps only the names of other objects, chart names, versions, addresses and the address pools.
 - It masks passwords and tokens in log lines, arguments and status messages. This works with patterns, so it can miss some.
+
+- **Support bundles**: superX unpacks an archive to a private temporary folder and deletes it at the end. The dashboard shows logs and node files, but not the ConfigMaps and Secrets of the bundle. A bundle of a customer can still contain private data, so use `--host 127.0.0.1` if only you need the dashboard.
 
 Reports and snapshots contain names, events and log lines. Read them before you share them.
 
 ## Limits of this version
 
-- superX sees what the API server knows. It does not log in to nodes, so it cannot read the logs of the kubelet or containerd.
+- In a live cluster superX sees what the API server knows. It does not log in to nodes, so it cannot read the logs of the kubelet or containerd. A support bundle has them.
 - It does not send test traffic. A firewall between nodes, for example, shows up only through its results.
 - It compares requests with node size, but it does not read live usage from metrics-server.
 - On managed clusters (EKS, AKS, GKE) the control plane is only partly visible.
+- The bundle reader is tested with the collector that NKP uses and with the real Flux and CAPX controllers, but on a kind cluster. superX has not yet seen a bundle from a real NKP installation.
 - superX is not yet tested on real AKS, EKS, GKE, OpenShift, Tanzu and NKP clusters. See [Platforms](#platforms).
 
 No tool can find every possible problem. If superX reports nothing and something still fails, start with `kubectl get events -A --sort-by=.lastTimestamp`.
@@ -519,12 +635,15 @@ ruff check src tests
 | `src/superx/knowledge.yaml` | Texts of all checks. No Python is needed to improve an explanation. |
 | `src/superx/checks/` | The checks, one file for each area |
 | `src/superx/cluster.py` | Reads the cluster or a snapshot |
+| `src/superx/bundle.py`, `bundles.py`, `live.py` | Support bundles: reader, command, and the connection to troubleshoot-live |
+| `src/superx/fleet.py`, `layers.py` | Several clusters together, layers and the order of repair |
 | `src/superx/engine.py` | Runs the checks and links results to causes |
 | `src/superx/server.py`, `views.py`, `history.py` | Dashboard: web server, content and history |
 | `src/superx/web/` | Dashboard: page, style, script and font (Saira, SIL Open Font License) |
 | `src/superx/paths.py`, `routing.py` | Traffic paths, and the readers for the route types |
 | `src/superx/platform.py` | Platform recognition and advice |
 | `src/superx/report.py` | Text, Markdown, JSON and HTML |
+| `tests/bundle/` | CI test with the real NKP collector and the real troubleshoot-live |
 | `tests/data/` | A recorded Kubernetes 1.36 cluster with many faults |
 
 To add a check:

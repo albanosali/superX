@@ -55,7 +55,7 @@ if lost:
     failed += 1
 say("notice", "START HERE\n" + "\n".join(f"{x['severity']} {x['layer']} {x['id']} {x['target']} explains {x['explains']}: {x['summary'][:220]}\n   evidence {str(x['evidence'])[:420]}\n   fix {x['fix'][:1]}" for x in overview["start"][:16]))
 say("notice", "chains\n" + "\n".join(f"{k[0]} {k[2]}/{k[3]} <- {[x['id'] + ' ' + x['target'] for x in f['causedBy']]}" for k, f in b.items() if f["causedBy"]))
-for wanted in ("NODE-UNKNOWN", "FLUX-SOURCE", "FLUX-RELEASE", "CAPI-INFRA", "LOG-PRISM-LOGIN", "POD-VOLUME-MOUNT", "NET-LB-PENDING"):
+for wanted in ("NODE-UNKNOWN", "FLUX-SOURCE", "FLUX-RELEASE", "CAPI-CLUSTER", "CAPI-INFRA", "LOG-PRISM-LOGIN", "POD-VOLUME-MOUNT", "NET-LB-PENDING"):
     if not any(k[0] == wanted for k in b):
         say("error", f"{wanted} was not found")
         failed += 1

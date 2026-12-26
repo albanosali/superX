@@ -17,7 +17,9 @@ OWN_CHECK = {"gateways.gateway.networking.k8s.io", "gatewayclasses.gateway.netwo
 # Conditions where False is bad ...
 GOOD_WHEN_TRUE = re.compile(
     r"^(ready|available|healthy|synced|accepted|programmed|resolvedrefs|reconciled|valid|validated|established|initialized|installed|deployed|"
-    r"released|applied|succeeded|scheduled|configready|infrastructureready|controlplaneready)$|(ready|available|healthy|succeeded|valid)$", re.I)
+    r"released|applied|succeeded|scheduled|configready|infrastructureready|controlplaneready|"
+    r"prismclient\w*init|vmprovisioned|vmaddressesassigned|projectassigned|failuredomainsvalidated|metro(site)?validated|vhadomainpcresourcesvalidated)$|"  # Nutanix (CAPX)
+    r"(ready|available|healthy|succeeded|valid)$", re.I)
 NEGATED = re.compile(r"^(not|un|in(?=valid))", re.I)
 # ... and conditions where True is bad.
 BAD_WHEN_TRUE = re.compile(r"(failed|failure|error|degraded|stalled|offline|invalid|conflict|denied|unhealthy|unavailable|blocked|pressure|corrupted|notready)$", re.I)

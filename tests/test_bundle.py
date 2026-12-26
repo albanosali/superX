@@ -216,6 +216,7 @@ def test_prism_login_explains_the_machines(members):
     report = members[0].report
     login = by_id(report, "LOG-PRISM-LOGIN")
     assert login.name == "capx-controller-manager" and login.layer == "infra" and str(login.severity) == "CRITICAL"
+    assert {f.kind for f in report.findings if f.id == "CAPI-INFRA"} == {"NutanixCluster", "NutanixMachine"}
     assert all(causes(report, f) == {"LOG-PRISM-LOGIN"} for f in report.findings if f.id.startswith("CAPI-"))
 
 
@@ -288,7 +289,7 @@ def test_roles_and_links(members):
     assert [(c["id"], c["role"], c["manager"]) for c in data["clusters"]] == [("nkp-mgmt", "management", ""), ("prod-1", "workload", "nkp-mgmt")]
     assert [x["name"] for x in data["missing"]] == ["dev-1"]
     first = data["start"][0]
-    assert (first["cluster"], first["id"], first["explains"]) == ("nkp-mgmt", "LOG-PRISM-LOGIN", 3)
+    assert (first["cluster"], first["id"], first["explains"]) == ("nkp-mgmt", "LOG-PRISM-LOGIN", 5)
     lost = next(x for x in data["start"] if x["id"] == "NODE-UNKNOWN")
     assert lost["elsewhere"][0]["target"] == "Machine team-a/prod-1-md-0-w2"  # related, but both stay in the list
     layers = [x["layer"] for x in data["start"] if x["severity"] == "HIGH"]

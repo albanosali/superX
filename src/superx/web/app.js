@@ -133,7 +133,7 @@ async function start() {
   const cell = (c, l) => {
     const x = c.layers.find(y => y.id === l.id);
     const text = x.worst ? plural(x.issues, "problem") : "No problem";
-    return h("td", {cls: x.worst || "clear"}, h("button", {title: `${l.title} in ${c.title}: ${text}`, onclick: () => { S.issues = {level: "", area: "", roots: false, text: "", layer: l.id}; go(c.id, "#/issues"); }}, hex(x.worst || "ok"), x.worst ? h("b", null, x.issues) : "", h("span", null, x.worst ? `${plural(x.causes, "cause")}` : "clear")));
+    return h("td", {cls: x.worst || "clear"}, h("button", {title: `${l.title} in ${c.title}: ${text}`, onclick: () => { S.issues = {level: "", area: "", roots: false, text: "", layer: l.id}; go(c.id, "#/issues"); }}, hex(x.worst || "ok"), x.worst ? h("b", null, x.issues) : "", h("span", null, x.worst ? (x.causes ? plural(x.causes, "cause") : "only results") : "clear")));
   };
   const tower = h("div", {cls: "scroll"}, h("table", {cls: "tower"}, h("thead", null, h("tr", null, h("th", {scope: "col"}, h("span", {cls: "soft"}, "Layer")), d.clusters.map(c => h("th", {scope: "col"},
       h("button", {onclick: () => go(c.id, "#/overview")}, c.title), h("small", null, role(c)), h("small", null, `${c.version || ""}, ${plural(c.nodes, "node")}, ${plural(c.pods, "Pod")}`), h("small", null, `${s0(c)} ${clock(c.collected)}`))))),
@@ -179,9 +179,9 @@ async function grep(arg) {
 }
 async function files() {
   const d = await api("files"), nodes = Object.entries(d.nodes), size = n => n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1000)) + " kB";
-  return {node: [head("Files from the nodes", `${d.source}. The collector started a Pod on each node to read them.`), nodes.length ? nodes.map(([n, list]) => h("section", null, h("h2", null, h("a", {href: link("nodes//" + n)}, n)),
+  return {node: [head("Files from the nodes", `${d.source}. The collector started a Pod on each node to read them.`), nodes.length ? nodes.map(([n, list]) => h("section", {cls: "gapped"}, h("h2", null, h("a", {href: link("nodes//" + n)}, n)),
       h("div", {cls: "chips"}, list.map(x => h("a", {cls: "chip", href: "#/file/" + encodeURIComponent(x.path)}, x.name, h("span", {cls: "soft"}, size(x.size))))))) : h("p", {cls: "empty"}, "This bundle has no files from the nodes."),
-    d.problems.length ? [h("h2", null, "What the collector could not read"), h("div", {cls: "scroll"}, h("table", null, h("tbody", null, d.problems.map(([f, t]) => h("tr", null, h("td", null, f), h("td", null, t))))))] : null]};
+    d.problems.length ? [h("h2", {cls: "gapped"}, "What the collector could not read"), h("div", {cls: "scroll"}, h("table", null, h("tbody", null, d.problems.map(([f, t]) => h("tr", null, h("td", null, f), h("td", null, t))))))] : null]};
 }
 async function file(path) {
   const d = await api("file?path=" + encodeURIComponent(path)), out = h("pre", {cls: "tall"}, d.text), box = h("input", {id: "file-text", type: "search", placeholder: "Show only lines with", "aria-label": "Show only lines with", oninput: () => {

@@ -98,7 +98,7 @@ tbody tr:hover{background:var(--hull)}td .hex{margin-right:9px;vertical-align:-2
 .tower small{display:block;color:var(--soft);font-weight:400;font-size:.8rem;line-height:1.35}.tower tbody th{vertical-align:middle;width:38%}.tower tbody tr:hover{background:none}
 .tower td{padding:0;border:0;background:var(--hull);border-left:4px solid var(--c)}.tower td.clear{--c:var(--line)}.tower td button{width:100%;min-height:44px;background:none;display:flex;gap:7px;align-items:center;text-align:left;padding:6px 10px}.tower td button:hover{background:var(--rise)}
 .tower td .hex{margin:0}.tower td span{color:var(--soft);font-size:.86rem}.bad{color:#ff86a4}
-.hit{border-bottom:1px solid var(--line);padding:8px 0}mark{background:var(--MEDIUM);color:#17133d;border-radius:2px}pre.tall{max-height:72vh}.chip .soft{font-size:.82rem}button.chip{font:inherit;font-size:.92rem}
+.gapped{margin:26px 0 8px}.gapped h2{margin-bottom:8px}.hit{border-bottom:1px solid var(--line);padding:8px 0}mark{background:var(--MEDIUM);color:#17133d;border-radius:2px}pre.tall{max-height:72vh}.chip .soft{font-size:.82rem}button.chip{font:inherit;font-size:.92rem}
 #which{display:flex;align-items:center;gap:8px;color:var(--soft);font-size:.9rem}#which select{color:var(--ink);max-width:200px}
 
 /* one object */
