@@ -15,8 +15,8 @@ jobs:
         profile: [kind-1.34, kind-1.35, kind-1.36, kind-1.37, nkp-parts, tanzu-parts, istio, k3s, rke2, minikube]
     name: ${{ matrix.profile }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: pip install .

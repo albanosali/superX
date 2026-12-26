@@ -86,7 +86,7 @@ case $profile in
   rke2)
     curl -sfL https://get.rke2.io | sudo sh -; sudo systemctl enable --now rke2-server.service
     mkdir -p ~/.kube; sudo cat /etc/rancher/rke2/rke2.yaml > ~/.kube/config; kubectl wait --for=condition=Ready nodes --all --timeout=300s
-    expected=rke2; gateway_crds; lab nginx none; targets="" ;;
+    expected=rke2; gateway_crds; lab traefik none; kubectl apply -f "$here/extra-traefik.yaml"; targets="$targets ingressroute/crd-shop ingressroute/crd-broken" ;;
   minikube)
     minikube start --driver=docker --wait=all; expected=minikube; gateway_crds; lab none none; targets="" ;;
 esac

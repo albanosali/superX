@@ -120,8 +120,10 @@ def parts(c, platform: str, groups) -> dict:
 
     def running(options):
         return [title for prefix, title in options if any(n.startswith(prefix) for n in names)]
-    network = running([("cilium-", "Cilium"), ("calico-node", "Calico"), ("antrea-agent", "Antrea"), ("kube-flannel", "Flannel"), ("kindnet", "kindnet"), ("aws-node", "Amazon VPC CNI"),
+    network = running([("cilium-", "Cilium"), ("calico-node", "Calico"), ("antrea-agent", "Antrea"), ("kube-flannel", "Flannel"), ("rke2-canal", "Canal"), ("canal", "Canal"), ("kindnet", "kindnet"), ("aws-node", "Amazon VPC CNI"),
                        ("azure-cns", "Azure CNI"), ("ovnkube-node", "OVN-Kubernetes"), ("weave-net", "Weave Net")])
+    if not network and platform == "k3s":
+        network = ["Flannel, built into K3s"]
     proxy = running([("kube-proxy", "kube-proxy")])
     if not proxy:
         proxy = [x for x in network if x in ("Cilium", "OVN-Kubernetes")] or (["built into K3s"] if platform == "k3s" else [])

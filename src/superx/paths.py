@@ -40,6 +40,7 @@ class Paths:
         self._gateways()
         self._ingresses()
         self._routes()
+        self.position = {ident: index for index, ident in enumerate(self.nodes)}
         self.after, self.before = {}, {}
         for a, b in self.edges:
             self.after.setdefault(a, []).append(b)
@@ -278,6 +279,22 @@ class Paths:
                 elif (path.get("backend") or {}).get("resource"):
                     other = path["backend"]["resource"]
                     self._to_backend(me, ns, {"kind": other.get("kind"), "ns": ns, "name": other.get("name")})
+            self._left_out(ref, rules)
+
+    def _left_out(self, ref, rules):
+        """Ingress controllers such as Traefik and Contour skip a rule with a wrong backend. The next rule that fits then gets the request."""
+        def broken(index):
+            return any(e["state"] == "bad" for (a, _), e in self.edges.items() if a == f"rule:{ref}#{index}")
+        for index, (host, path) in enumerate(rules):
+            if not broken(index):
+                continue
+            text_path = path.get("path") or "/"
+            fits = [(len(p.get("path") or "/"), i) for i, (h, p) in enumerate(rules) if i != index and h in (host, "*") and p.get("pathType") != "Exact" and not broken(i)
+                    and (text_path + "/").startswith((p.get("path") or "/").rstrip("/") + "/")]
+            if fits:
+                other = f"rule:{ref}#{max(fits)[1]}"
+                node = self.nodes[f"rule:{ref}#{index}"]
+                node.update(state="warn", fallback=other, note=f"Many controllers skip a rule with a wrong backend. Requests then go to the rule {self.nodes[other]['title']} and get the wrong application.")
 
     def _routes(self):
         routes = [(o, gateway_api_route("HTTPRoute", o.get("spec") or {}), "HTTPRoute", f"httproutes/{o['metadata'].get('namespace')}/{o['metadata']['name']}") for o in self.c.list("httproutes")]
@@ -335,8 +352,7 @@ class Paths:
             missing = self.node(f"{prefix}:{space}/{name}/", 1, parent["kind"], name, [("Namespace", space)], state="bad", note=f"The {parent['kind']} {space}/{name} does not exist.")
             self.edge(missing, me, "", "bad", "The parent does not exist.")
             return
-        answer = next((r for r in reported if (r.get("parentRef") or {}).get("name") == name and (r["parentRef"].get("sectionName") or None) == (parent.get("section") or None)), None)
-        bad = next((x for x in (answer or {}).get("conditions") or [] if x.get("type") == "Accepted" and x.get("status") != "True"), None)
+        answers = [r for r in reported if (r.get("parentRef") or {}).get("name") == name]
         gateway = self.c.get("gateways", space, name) if prefix == "gw" else None
         for ident in listeners:
             section = ident.rsplit("/", 1)[1]
@@ -347,6 +363,9 @@ class Paths:
                 continue
             if listener.get("hostname") and data["hosts"] and not any(same_host(listener["hostname"], h) for h in data["hosts"]):
                 continue
+            # Some controllers (Traefik) answer once for each listener, others once for the whole Gateway.
+            answer = next((r for wanted in (section, parent.get("section")) for r in answers if r["parentRef"].get("sectionName") == wanted), None)
+            bad = next((x for x in (answer or {}).get("conditions") or [] if x.get("type") == "Accepted" and x.get("status") != "True"), None)
             silent = prefix == "gw" and answer is None
             why = f"The Gateway refuses this route: {bad.get('message')}" if bad else "No controller has answered for this route." if silent else ""
             self.edge(ident, me, listener.get("protocol") or "", "bad" if bad or silent else "ok", why)
@@ -368,7 +387,7 @@ class Paths:
                         todo.append(other)
             return seen
         down, up = walk(start, self.after), walk(start, self.before)
-        chosen = down | up
+        chosen = sorted(down | up, key=self.position.get)  # always the same order
         nodes = {i: dict(self.nodes[i], sev=self.v.severity(self.nodes[i]["ref"]) if self.nodes[i]["ref"] else None, focus=i in start) for i in chosen}
         edges = [dict(self.edges[(a, b)]) for a in chosen for b in self.after.get(a, []) if a in up and b in up or a in down and b in down]
         if ref.startswith("services/"):

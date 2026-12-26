@@ -12,18 +12,21 @@ jobs:
       matrix:
         python: ["3.10", "3.12", "3.13"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
-      - run: pytest -q
+      - name: Tests
+        run: |
+          set -o pipefail
+          pytest -q 2>&1 | tee /tmp/tests.txt || { echo "::error::$(grep -E '^E  |^FAILED' /tmp/tests.txt | head -12 | tr '\n' ' ')"; exit 1; }
   kind:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: pip install .

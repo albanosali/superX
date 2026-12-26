@@ -38,6 +38,8 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
 - [First scan](#first-scan)
 - [Usage](#usage)
 - [Dashboard](#dashboard)
+- [Traffic paths](#traffic-paths)
+- [Platforms](#platforms)
 - [Options](#options)
 - [What superX checks](#what-superx-checks)
 - [CRDs and custom resources](#crds-and-custom-resources)
@@ -188,6 +190,7 @@ Open one of them once. Your browser then stays signed in for 30 days.
 | Issues | All findings with the full explanation, filters, and report download |
 | History | Issues, health and Pods over time, times when the cluster did not answer, and the life of each issue. Select a column to see the issues of that moment. |
 | Traffic map | Ingress or route, Service, workload and storage of a namespace, with their connections |
+| Network, Traffic paths | Every way into the cluster. Select a Gateway, Ingress, route or Service to open its map. See [Traffic paths](#traffic-paths). |
 | Check guide | The explanation of every check |
 | Cluster, Workloads, Network, Storage, Configuration, Access | One list for each type: nodes, Pods, Deployments, Services, volumes, roles and so on |
 | Custom resources | All CRDs, and one menu for each CRD with its objects |
@@ -239,6 +242,89 @@ journalctl -u superx | head -20     # shows the addresses with the token
 
 To watch several clusters, start one `superx serve` for each, with a different `--context` and `--port`.
 
+## Traffic paths
+
+![The way of the traffic from the address to the Pods](docs/traffic-path.png)
+
+In the dashboard, open a Gateway, an Ingress, a route or a Service. The page shows the complete way of the traffic, from left to right:
+
+| Column | What you see |
+|---|---|
+| Clients | The address of the load balancer, the node port, or the name that Pods use inside the cluster |
+| Entry | The listener of the Gateway or the ingress controller, with port, protocol, host and certificate |
+| Route | Each rule with host and path |
+| Service | The cluster address, and which port leads to which port in the Pod |
+| Endpoint | Each Pod with its address, port, node and state |
+
+Moving dots show where traffic can pass. A red line with a cross shows where it stops, and the reason stands on the card. Select a card to see its details, its connections and a link to the object. Below the map are the steps in words and commands to test each step.
+
+The same in the terminal:
+
+```bash
+superx path ingress/shop -n shop
+superx path gateway/public -n infra
+superx path service/web -n shop -o json      # exit code 1 if the way is closed
+```
+
+superX finds these problems on the way:
+
+- the Service does not exist, or the rule names a port that the Service does not have
+- the selector fits no Pod, or `targetPort` does not exist in the Pods
+- the Pods are not Ready
+- the Gateway refuses the route, or no listener fits the host name
+- the IngressClass or the TLS Secret is missing
+- a NetworkPolicy blocks the port
+- **a skipped rule**: Traefik and Contour leave out an Ingress rule with a wrong backend. The request then goes to the next rule that fits, so users get the wrong application and no error.
+
+Supported types: Service, Ingress, Gateway, HTTPRoute, GRPCRoute, TLSRoute, TCPRoute, UDPRoute, Traefik IngressRoute, Contour HTTPProxy, Istio Gateway and VirtualService, OpenShift Route.
+
+superX reads the configuration and the status. It sends no test traffic, so it cannot see a firewall outside the cluster.
+
+## Platforms
+
+superX uses only the standard Kubernetes API, so it works on every conformant cluster. It also recognises the platform and changes its advice. On AKS, for example, it does not tell you to edit files on a control plane that Microsoft runs. If Flux, Argo CD, Helm or kapp-controller manages an object, the repair steps say so, because these tools undo a change with `kubectl`.
+
+| Platform | Recognised | Tested on a real cluster |
+|---|---|---|
+| Kubernetes 1.34, 1.35, 1.36, 1.37 (kind) | yes | **yes**, on every change |
+| K3s, RKE2, minikube | yes | **yes**, on every change |
+| Nutanix NKP | yes | **only its parts**: Cilium without kube-proxy, Traefik, Flux and Cluster API |
+| VMware Tanzu (TKG, VKS) | yes | **only its parts**: Antrea, Contour and kapp-controller |
+| Azure AKS | yes | no |
+| Amazon EKS, Google GKE, Red Hat OpenShift | yes | no |
+| k0s, MicroK8s | yes | no |
+
+For every route in these tests, the answer of superX is compared with a real HTTP request. The tests are in [tests/platforms](tests/platforms).
+
+### Validate your own cluster
+
+This command tests superX itself on your cluster. It reads only.
+
+```bash
+superx validate
+```
+
+```text
+PASS  Connection         Kubernetes v1.36.4, 526 objects read in 0.6s
+PASS  Platform           kind
+PASS  Pod network        kindnet
+PASS  Service proxy      kube-proxy
+PASS  Entry controllers  traefik (traefik.io/ingress-controller)
+PASS  Built-in types     42 readable, 0 not readable
+PASS  CRDs               39 found, 9 objects read
+PASS  Checks             all 42 groups of checks ran, 21 findings in 0.1s
+PASS  Dashboard pages    526 pages can be opened
+PASS  Traffic paths      12 paths, 4 open, 3 with a weak point, 5 closed
+
+superX works on this cluster.
+```
+
+- **PASS**: this part works here.
+- **WARN**: something could not be read or was not recognised. The rest is still correct.
+- **FAIL**: superX has a defect on this cluster. Please open an issue with the output.
+
+If you run it on AKS, Tanzu, NKP, EKS, GKE or OpenShift, please share the result.
+
 ## Options
 
 ### Commands
@@ -247,12 +333,14 @@ To watch several clusters, start one `superx serve` for each, with a different `
 |---|---|
 | `superx scan` | Check the cluster and print a report |
 | `superx serve` | Run the web dashboard with history |
+| `superx path KIND/NAME` | Show the way of the traffic to or from one object |
+| `superx validate` | Test superX itself on this cluster |
 | `superx snapshot FILE` | Save the state of the cluster to a file |
 | `superx explain ID` | Explain one check |
 | `superx checks [AREA]` | List all checks |
 | `superx rbac` | Print a read-only role for the custom resources of this cluster |
 
-### Connection (`scan`, `serve`, `snapshot`, `rbac`)
+### Connection (`scan`, `serve`, `path`, `validate`, `snapshot`, `rbac`)
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -311,7 +399,7 @@ To watch several clusters, start one `superx serve` for each, with a different `
 
 ## What superX checks
 
-79 checks in 12 areas. [docs/CHECKS.md](docs/CHECKS.md) explains every one of them.
+80 checks in 12 areas. [docs/CHECKS.md](docs/CHECKS.md) explains every one of them.
 
 | Area | Examples |
 |---|---|
@@ -401,7 +489,7 @@ kind delete cluster --name superx-lab
 
 - superX sends requests only to your API server. The dashboard loads nothing from the internet.
 - From ConfigMaps and Secrets it requests only the metadata, never the content.
-- It removes the values of environment variables and the spec of custom resources before it keeps an object.
+- It removes the values of environment variables and the spec of custom resources before it keeps an object. For the route types of Traefik, Contour, Istio and the Gateway API it keeps only hosts, paths, ports and the names of Services, Gateways and TLS Secrets.
 - It masks passwords and tokens in log lines, arguments and status messages. This works with patterns, so it can miss some.
 
 Reports and snapshots contain names, events and log lines. Read them before you share them.
@@ -412,6 +500,7 @@ Reports and snapshots contain names, events and log lines. Read them before you 
 - It does not send test traffic. A firewall between nodes, for example, shows up only through its results.
 - It compares requests with node size, but it does not read live usage from metrics-server.
 - On managed clusters (EKS, AKS, GKE) the control plane is only partly visible.
+- superX is not yet tested on real AKS, EKS, GKE, OpenShift, Tanzu and NKP clusters. See [Platforms](#platforms).
 
 No tool can find every possible problem. If superX reports nothing and something still fails, start with `kubectl get events -A --sort-by=.lastTimestamp`.
 
@@ -431,6 +520,8 @@ ruff check src tests
 | `src/superx/engine.py` | Runs the checks and links results to causes |
 | `src/superx/server.py`, `views.py`, `history.py` | Dashboard: web server, content and history |
 | `src/superx/web/` | Dashboard: page, style, script and font (Saira, SIL Open Font License) |
+| `src/superx/paths.py`, `routing.py` | Traffic paths, and the readers for the route types |
+| `src/superx/platform.py` | Platform recognition and advice |
 | `src/superx/report.py` | Text, Markdown, JSON and HTML |
 | `tests/data/` | A recorded Kubernetes 1.36 cluster with many faults |
 

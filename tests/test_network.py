@@ -62,6 +62,19 @@ def test_closed_way_names_the_reason(data, words):
     assert p["state"] == "bad" and any(words in b for b in p["breaks"]), p["breaks"]
 
 
+def test_skipped_ingress_rule_names_the_rule_that_answers():
+    both = ingress()
+    both["spec"]["rules"][0]["http"]["paths"].append({"path": "/old", "pathType": "Prefix", "backend": {"service": {"name": "gone", "port": {"number": 80}}}})
+    p = path("ingresses/shop/shop", ingresses=[both])
+    assert any("shop.test/old" in b and "go to the rule shop.test/ and get the wrong application" in b for b in p["breaks"])
+
+
+def test_route_status_for_each_listener():
+    answered = route()
+    answered["status"]["parents"][0]["parentRef"]["sectionName"] = "http"
+    assert path("httproutes/shop/shop", gateways=[gateway()], httproutes=[answered])["state"] == "ok"
+
+
 def test_policy_with_a_named_port_is_open():
     rule = {"metadata": meta("p"), "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [{"ports": [{"port": "http"}]}]}}
     assert path("ingresses/shop/shop", ingresses=[ingress()], networkpolicies=[rule])["state"] == "ok"

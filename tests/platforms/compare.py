@@ -58,9 +58,14 @@ def main():
             host, way = (match.group(1), match.group(2) or "/") if match else re.match(r"([^/ ]+)(/\S*)?", rule["title"]).groups()
             code = request(host, way or "/", address, port)
             real = code == "200"
-            same = real == reach
+            if rule.get("fallback") and not reach:  # superX says: this rule is skipped, and another one answers
+                other = next(e for e in path["edges"] if e["from"] == rule["fallback"])
+                reach = other["live"] and "skipped, wrong application"
+            same = real == bool(reach)
             failed += not same
-            out.append(f"{'OK  ' if same else 'DIFF'} {target} {host}{way or '/'} superX={'open' if reach else 'closed'} HTTP={code}")
+            if not same:
+                out.append(f"     superX said: {'; '.join(path['breaks'])}")
+            out.append(f"{'OK  ' if same else 'DIFF'} {target} {host}{way or '/'} superX={reach if isinstance(reach, str) else 'open' if reach else 'closed'} HTTP={code}")
     say("error" if any(x.startswith("DIFF") for x in out) else "notice", "superX compared with real requests\n" + "\n".join(out))
     if any("ingressroute" in t or "virtualservice" in t for t in targets):
         found = json.loads(run("superx", "scan", "-q", "-n", "superx-net", "--only", "NET-ROUTE-BACKEND", "-o", "json").stdout)["findings"]

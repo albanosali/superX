@@ -138,7 +138,7 @@ def kube_proxy(c):
                       evidence=[f"also not found: {', '.join(PROXY_REPLACEMENTS)}"])
 
 
-CNI_AGENTS = ("cilium", "calico-node", "kube-flannel", "kindnet", "weave-net", "antrea-agent", "canal", "aws-node", "azure-cni",
+CNI_AGENTS = ("cilium", "calico-node", "kube-flannel", "kindnet", "weave-net", "antrea-agent", "canal", "rke2-canal", "aws-node", "azure-cni",
               "kube-router", "ovnkube-node")
 
 
