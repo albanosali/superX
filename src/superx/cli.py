@@ -27,6 +27,20 @@ def positive(value: str) -> int:
     return number
 
 
+def port_number(value: str) -> int:
+    number = int(value)
+    if not 0 <= number <= 65535:
+        raise argparse.ArgumentTypeError("must be between 0 and 65535")
+    return number
+
+
+def interval(value: str) -> int:
+    number = int(value)
+    if number < 10:
+        raise argparse.ArgumentTypeError("must be 10 or more, so that the API server is not overloaded")
+    return number
+
+
 def check_ids(value: str) -> list:
     known = all_ids() | set(AREAS)
     out = comma(value.upper())
@@ -71,6 +85,24 @@ def build_parser() -> argparse.ArgumentParser:
                        help="text report: brief = one line each, auto = explain the root causes, full = explain everything (default: auto)")
     group.add_argument("--no-color", action="store_true", help="no colors (also with the NO_COLOR variable)")
     group.add_argument("--fail-on", choices=LEVELS, help="exit with code 1 if there is a finding of this level or higher (for CI)")
+
+    p = commands.add_parser("serve", parents=[connection], help="run the web dashboard with history")
+    p.add_argument("--from-snapshot", metavar="FILE", help="show a saved snapshot instead of a live cluster")
+    group = p.add_argument_group("web server")
+    group.add_argument("--host", default="0.0.0.0", metavar="ADDRESS",
+                       help="address to listen on (default: 0.0.0.0 = every address of this machine; 127.0.0.1 = only this machine)")
+    group.add_argument("--port", type=port_number, default=8088, help="port (default: 8088)")
+    group.add_argument("--token", help="access token (default: $SUPERX_TOKEN, or one that is created once and saved in the data folder)")
+    group.add_argument("--no-auth", action="store_true", help="no sign-in; everybody who can reach the port sees the cluster")
+    group.add_argument("--tls-cert", metavar="FILE", help="certificate file for https")
+    group.add_argument("--tls-key", metavar="FILE", help="key file for https")
+    group = p.add_argument_group("scans and history")
+    group.add_argument("--interval", type=interval, default=60, metavar="SEC", help="seconds between two scans, 10 or more (default: 60)")
+    group.add_argument("--retention", type=positive, default=30, metavar="DAYS", help="days to keep the history (default: 30)")
+    group.add_argument("--data-dir", metavar="DIR", help="folder for the history and the token (default: ~/.local/share/superx)")
+    group.add_argument("--skip", type=check_ids, default=[], metavar="IDS", help="leave out these checks or areas, for example BP,SEC")
+    group.add_argument("--exclude-namespace", action="append", type=comma, metavar="NS", help="leave out findings of these namespaces")
+    group.add_argument("--no-logs", action="store_true", help="do not read container logs during the scans")
 
     p = commands.add_parser("snapshot", parents=[connection], help="save the state of the cluster to a file for a later scan")
     p.add_argument("file", help="file to write, for example cluster.json.gz")
@@ -161,6 +193,15 @@ def command_snapshot(args) -> int:
     return EXIT_OK
 
 
+def command_serve(args) -> int:
+    from .server import serve
+
+    if bool(args.tls_cert) != bool(args.tls_key):
+        raise ValueError("--tls-cert and --tls-key must be used together")
+    return serve(args, flat(args.namespace), {
+        "skip": args.skip, "exclude_namespaces": flat(args.exclude_namespace), "logs": not args.no_logs})
+
+
 def command_rbac(args) -> int:
     """RBAC has no rule for "all custom resources", so list the ones that exist."""
     import yaml
@@ -210,7 +251,7 @@ def report_connection_problem(problem, args) -> None:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    command = {"scan": command_scan, "snapshot": command_snapshot, "rbac": command_rbac, "explain": command_explain, "checks": command_checks}[args.command]
+    command = {"scan": command_scan, "serve": command_serve, "snapshot": command_snapshot, "rbac": command_rbac, "explain": command_explain, "checks": command_checks}[args.command]
     try:
         return command(args)
     except ConnectionProblem as problem:

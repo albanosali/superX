@@ -30,6 +30,15 @@ jobs:
       - run: kind create cluster --wait 120s
       - name: A new cluster has no serious problem
         run: superx scan --fail-on high
+      - name: The dashboard answers on the address of the machine
+        run: |
+          superx serve --port 8099 --interval 10 --token ci-token --data-dir /tmp/superx &
+          sleep 20
+          URL="http://$(hostname -I | awk '{print $1}'):8099"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$URL/api/state")" = 401
+          curl -sf -H 'Authorization: Bearer ci-token' "$URL/api/state" | jq -e '.ready and .objects.pods > 5'
+          curl -sf -H 'Authorization: Bearer ci-token' "$URL/api/history?range=1h" | jq -e '.scans | length > 0'
+          kill %1
       - name: The broken lab is found
         run: |
           kubectl apply -f examples/broken-lab.yaml

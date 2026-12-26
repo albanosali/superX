@@ -27,7 +27,7 @@ version = {attr = "superx.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-superx = ["knowledge.yaml"]
+superx = ["knowledge.yaml", "web/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

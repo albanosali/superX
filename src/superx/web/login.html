@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in to superX</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/app.css"></head>
+<body class="login"><main>
+<img src="/icon.svg" alt="" width="72" height="72">
+<h1>superX</h1>
+<p>This dashboard shows everything that runs in a cluster, so it needs an access token.</p>
+<!--message-->
+<form method="post" action="/login">
+<label for="token">Access token</label>
+<input id="token" name="token" type="password" autocomplete="current-password" required autofocus>
+<button type="submit" class="solid">Sign in</button>
+</form>
+<p class="soft">The token is in the address that <code>superx serve</code> printed, and in the file <code>~/.local/share/superx/token</code> on that machine.</p>
+</main></body></html>

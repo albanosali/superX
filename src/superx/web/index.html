@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>superX</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/app.css"></head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header id="top">
+<button id="menu" aria-label="Open the menu" aria-expanded="false"><i></i><i></i><i></i></button>
+<a id="brand" href="#/overview"><img src="/icon.svg" alt="" width="30" height="30"><b>superX</b></a>
+<div id="where"></div>
+<div id="find"><input id="search" type="search" placeholder="Find any object" aria-label="Find any object" autocomplete="off"><div id="results" hidden></div></div>
+<label id="scope"><span>Namespace</span><select id="ns"></select></label>
+<button id="scan" class="solid">Scan now</button>
+</header>
+<nav id="nav" aria-label="Menus"></nav>
+<main id="main" tabindex="-1"></main>
+<div id="tip" role="status" hidden></div>
+<dialog id="dialog"></dialog>
+<script src="/app.js"></script>
+</body></html>

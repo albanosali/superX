@@ -29,12 +29,15 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
        its own /etc/resolv.conf and not CoreDNS.
 ```
 
+![The dashboard: every Pod is a cell inside its node](docs/dashboard.png)
+
 ## Contents
 
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [First scan](#first-scan)
 - [Usage](#usage)
+- [Dashboard](#dashboard)
 - [Options](#options)
 - [What superX checks](#what-superx-checks)
 - [CRDs and custom resources](#crds-and-custom-resources)
@@ -162,6 +165,80 @@ superx snapshot cluster.json.gz
 superx scan --from-snapshot cluster.json.gz
 ```
 
+## Dashboard
+
+```bash
+superx serve
+```
+
+superX then scans the cluster every 60 seconds and shows the result in the browser. It listens on `0.0.0.0`, so you can open it from this machine and from other machines in your network. It prints the addresses when it starts:
+
+```text
+  http://localhost:8088/?token=...
+  http://192.168.1.20:8088/?token=...
+```
+
+Open one of them once. Your browser then stays signed in for 30 days.
+
+### Menus
+
+| Menu | What it shows |
+|---|---|
+| Overview | Every Pod as a cell inside its node, the health score, what to fix first, and what changed |
+| Issues | All findings with the full explanation, filters, and report download |
+| History | Issues, health and Pods over time, times when the cluster did not answer, and the life of each issue. Select a column to see the issues of that moment. |
+| Traffic map | Ingress or route, Service, workload and storage of a namespace, with their connections |
+| Check guide | The explanation of every check |
+| Cluster, Workloads, Network, Storage, Configuration, Access | One list for each type: nodes, Pods, Deployments, Services, volumes, roles and so on |
+| Custom resources | All CRDs, and one menu for each CRD with its objects |
+
+Every object has its own page: issues, containers, logs, conditions, events, related objects and YAML. The search field finds any object by name, kind or namespace. The key `/` opens it.
+
+The **health score** is 100 without problems. It falls with each root cause: `100 * 40 / (40 + points)`, with 25 points for each critical, 8 for each high, 3 for each medium and 1 for each low cause. Best-practice and event findings do not count.
+
+### Security
+
+The dashboard shows a lot about your cluster, so protect it:
+
+- **Token.** Nobody gets in without it. superX creates it at the first start and stores it in `~/.local/share/superx/token`. For a new token, delete this file and start superX again. You can also set your own with `--token` or the variable `SUPERX_TOKEN`.
+- **Encryption.** Plain `http` can be read by others in the network. In shared networks use your own certificate: `superx serve --tls-cert cert.pem --tls-key key.pem`.
+- **Only this machine.** `superx serve --host 127.0.0.1`
+- **Rights.** Use the account from [Read-only access](#read-only-access). The dashboard has no button that changes the cluster.
+
+If another machine cannot open the page, allow the port in the firewall of this machine, for example `sudo ufw allow 8088/tcp` or `sudo firewall-cmd --add-port=8088/tcp`.
+
+### History
+
+The history is a SQLite file in `~/.local/share/superx/history.db`. It keeps 30 days. Each cluster has its own history in the same file. superX records only while `superx serve` runs.
+
+### Run it all the time
+
+On Linux with systemd, save this as `/etc/systemd/system/superx.service`:
+
+```ini
+[Unit]
+Description=superX dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=YOUR_USER
+Environment=KUBECONFIG=/home/YOUR_USER/.kube/config
+ExecStart=/home/YOUR_USER/.local/bin/superx serve
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now superx
+journalctl -u superx | head -20     # shows the addresses with the token
+```
+
+To watch several clusters, start one `superx serve` for each, with a different `--context` and `--port`.
+
 ## Options
 
 ### Commands
@@ -169,12 +246,13 @@ superx scan --from-snapshot cluster.json.gz
 | Command | What it does |
 |---|---|
 | `superx scan` | Check the cluster and print a report |
+| `superx serve` | Run the web dashboard with history |
 | `superx snapshot FILE` | Save the state of the cluster to a file |
 | `superx explain ID` | Explain one check |
 | `superx checks [AREA]` | List all checks |
 | `superx rbac` | Print a read-only role for the custom resources of this cluster |
 
-### Connection (`scan`, `snapshot`, `rbac`)
+### Connection (`scan`, `serve`, `snapshot`, `rbac`)
 
 | Option | Meaning | Default |
 |---|---|---|
@@ -207,6 +285,21 @@ superx scan --from-snapshot cluster.json.gz
 | `--detail LEVEL` | Text report: `brief` = one line each, `auto` = explain the root causes, `full` = explain everything | `auto` |
 | `--no-color` | No colors. The variable `NO_COLOR` works too. | off |
 | `--fail-on LEVEL` | Exit code 1 if there is a finding of this level or higher | off |
+
+### Dashboard (`serve`)
+
+| Option | Meaning | Default |
+|---|---|---|
+| `--host ADDRESS` | Address to listen on | `0.0.0.0` (all) |
+| `--port PORT` | Port | 8088 |
+| `--interval SEC` | Seconds between two scans, 10 or more | 60 |
+| `--retention DAYS` | Days to keep the history | 30 |
+| `--data-dir DIR` | Folder for the history and the token | `~/.local/share/superx` |
+| `--token TOKEN` | Your own access token (other users of this machine can see it in the process list, so prefer `SUPERX_TOKEN`) | created once |
+| `--no-auth` | No sign-in. Everybody who can reach the port sees the cluster. | off |
+| `--tls-cert FILE`, `--tls-key FILE` | Certificate and key for https | off |
+| `--skip IDS`, `--exclude-namespace NS`, `--no-logs` | Same as for `scan` | |
+| `--from-snapshot FILE` | Show a saved snapshot, for example in a training | off |
 
 ### Exit codes
 
@@ -300,11 +393,13 @@ kind delete cluster --name superx-lab
 | `... through the HTTP proxy of your shell` | Add the address of the API server to `NO_PROXY` and `no_proxy` |
 | `does not accept your login (401)` | Your token or certificate has expired. Log in again. |
 | Many lines under "Not checked" | Your account has too few rights. See [Read-only access](#read-only-access). |
+| Another machine cannot open the dashboard | Allow the port in the firewall. Check that you did not use `--host 127.0.0.1`. |
+| `cannot listen on 0.0.0.0:8088` | The port is in use. Choose another one with `--port`. |
 | The scan is slow | Limit it with `-n`, or use `--no-custom` and `--no-logs` |
 
 ## Privacy
 
-- superX sends data only to your API server.
+- superX sends requests only to your API server. The dashboard loads nothing from the internet.
 - From ConfigMaps and Secrets it requests only the metadata, never the content.
 - It removes the values of environment variables and the spec of custom resources before it keeps an object.
 - It masks passwords and tokens in log lines, arguments and status messages. This works with patterns, so it can miss some.
@@ -334,6 +429,8 @@ ruff check src tests
 | `src/superx/checks/` | The checks, one file for each area |
 | `src/superx/cluster.py` | Reads the cluster or a snapshot |
 | `src/superx/engine.py` | Runs the checks and links results to causes |
+| `src/superx/server.py`, `views.py`, `history.py` | Dashboard: web server, content and history |
+| `src/superx/web/` | Dashboard: page, style, script and font (Saira, SIL Open Font License) |
 | `src/superx/report.py` | Text, Markdown, JSON and HTML |
 | `tests/data/` | A recorded Kubernetes 1.36 cluster with many faults |
 

@@ -51,6 +51,12 @@ RESOURCES = {
         "/apis/certificates.k8s.io/v1", "certificatesigningrequests", False, False),
     "clusterrolebindings": ("/apis/rbac.authorization.k8s.io/v1", "clusterrolebindings", False, False),
     "rolebindings": ("/apis/rbac.authorization.k8s.io/v1", "rolebindings", True, False),
+    # Shown in the dashboard, no check reads them
+    "roles": ("/apis/rbac.authorization.k8s.io/v1", "roles", True, False),
+    "clusterroles": ("/apis/rbac.authorization.k8s.io/v1", "clusterroles", False, False),
+    "limitranges": ("/api/v1", "limitranges", True, False),
+    "priorityclasses": ("/apis/scheduling.k8s.io/v1", "priorityclasses", False, False),
+    "csidrivers": ("/apis/storage.k8s.io/v1", "csidrivers", False, False),
     # Installed only when the add-on is there
     "gatewayclasses": ("/apis/gateway.networking.k8s.io/v1", "gatewayclasses", False, True),
     "gateways": ("/apis/gateway.networking.k8s.io/v1", "gateways", True, True),
@@ -471,14 +477,15 @@ class LiveReader:
         cluster._reader = self._read_log
         return cluster
 
-    def _read_log(self, namespace, pod, container, lines) -> tuple:
+    def _read_log(self, namespace, pod, container, lines, order=(True, False)) -> tuple:
         """(text, error). The previous container comes first, because it holds the reason of a crash."""
         import urllib3
 
         path = f"/api/v1/namespaces/{namespace}/pods/{pod}/log"
         query = [("container", container), ("tailLines", str(lines)), ("limitBytes", "65536")]
         error = ""
-        for extra in ([("previous", "true")], []):
+        for previous in order:
+            extra = [("previous", "true")] if previous else []
             try:
                 status, body = self._get(path, query + extra)
             except (urllib3.exceptions.HTTPError, OSError) as exc:
@@ -487,6 +494,7 @@ class LiveReader:
                 text = body.decode("utf-8", "replace")
                 if not text.startswith("unable to retrieve container logs"):
                     return text, ""
+                error = "the container runtime no longer has this log"
             elif status != 200:
                 try:
                     error = json.loads(body).get("message", "")
