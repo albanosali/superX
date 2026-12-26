@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from urllib.request import getproxies
 
 from . import __version__
+from .routing import read_routing
 
 # name -> (path before the namespace part, plural, namespaced, optional)
 RESOURCES = {
@@ -61,6 +62,7 @@ RESOURCES = {
     "gatewayclasses": ("/apis/gateway.networking.k8s.io/v1", "gatewayclasses", False, True),
     "gateways": ("/apis/gateway.networking.k8s.io/v1", "gateways", True, True),
     "httproutes": ("/apis/gateway.networking.k8s.io/v1", "httproutes", True, True),
+    "openshiftroutes": ("/apis/route.openshift.io/v1", "routes", True, True),  # served by an extension API, not by a CRD
 }
 
 # Only names and labels are requested for these. superX never downloads their content.
@@ -109,6 +111,14 @@ def _slim(obj: dict) -> dict:
     meta.pop("managedFields", None)
     (meta.get("annotations") or {}).pop("kubectl.kubernetes.io/last-applied-configuration", None)
     spec = obj.get("spec") or {}
+    if isinstance(spec.get("tls"), dict):  # an OpenShift Route can hold its private key
+        for part in ("key", "certificate", "caCertificate", "destinationCACertificate"):
+            spec["tls"].pop(part, None)
+    for rule in spec.get("rules") or []:  # an HTTPRoute can add a header with a password
+        for item in (rule.get("filters") or []) + [f for b in rule.get("backendRefs") or [] for f in b.get("filters") or []]:
+            for part in ("requestHeaderModifier", "responseHeaderModifier"):
+                for header in [h for action in ("set", "add") for h in (item.get(part) or {}).get(action) or []]:
+                    header["value"] = "[hidden]"
     template = (spec.get("jobTemplate", {}).get("spec", {}) or spec).get("template") or {}
     for pod_spec in (spec, template.get("spec") or {}):
         for group in ("containers", "initContainers", "ephemeralContainers"):
@@ -156,6 +166,9 @@ def _slim_custom(obj: dict, crd: dict) -> dict:
         out["status"] = _redact_all(obj["status"])
     if isinstance(obj.get("summary"), dict):
         out["summary"] = obj["summary"]
+    routing = read_routing(crd["spec"]["group"], out["kind"], spec)
+    if routing:
+        out["_routing"] = routing
     if changes:
         out["_specChanged"] = max(filter(None, changes), default=None)
     return out

@@ -93,6 +93,7 @@ class Text:
         out = [self.paint(f"superX {__version__}", "1") + "  Kubernetes troubleshooting report", "",
                f"  cluster     {meta.get('context') or '-'} ({meta.get('server')})",
                f"  version     {meta.get('version') or 'unknown'}",
+               f"  platform    {r.platform.name if r.platform else 'unknown'}",
                f"  collected   {(meta.get('collectedAt') or '')[:19].replace('T', ' ')} UTC",
                f"  scope       {', '.join(meta['selected']) if meta.get('selected') else 'all namespaces'}",
                "  objects     " + ", ".join(f"{v} {k}" for k, v in r.counts.items()),
@@ -138,7 +139,7 @@ class Text:
 def to_json(r) -> str:
     return json.dumps({
         "superx": __version__, "cluster": {k: r.meta.get(k) for k in ("context", "server", "version", "collectedAt", "selected")},
-        "summary": r.by_severity(), "hidden": r.hidden, "objects": r.counts, "notChecked": r.skipped, "unreadable": r.unreadable, "customResources": r.custom,
+        "summary": r.by_severity(), "hidden": r.hidden, "objects": r.counts, "platform": vars(r.platform) if r.platform else None, "notChecked": r.skipped, "unreadable": r.unreadable, "customResources": r.custom,
         "findings": [f.to_dict() for f in r.findings]}, indent=2, ensure_ascii=False)
 
 
@@ -157,6 +158,7 @@ def md(text) -> str:
 def to_markdown(r) -> str:
     meta = r.meta
     out = ["# superX report", "", f"- Cluster: {md(meta.get('context') or '-')} (Kubernetes {md(meta.get('version') or 'unknown')})",
+           f"- Platform: {r.platform.name if r.platform else 'unknown'}",
            f"- Collected: {(meta.get('collectedAt') or '')[:19].replace('T', ' ')} UTC",
            "- Result: " + (", ".join(f"{v} {k}" for k, v in r.by_severity().items() if v) or "no problems found"), ""]
     if r.findings:

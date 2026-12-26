@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..models import Finding, Severity, key
+from ..paths import silent_problems
 from ..util import condition, duration, is_finished, is_ready, labels, matches, pod_key, short, similar, workload_of
 from . import check
 from .nodes import broken_nodes
@@ -232,6 +233,23 @@ def gateways(c):
                               "No controller has answered for this route." if silent and not bad else f"The {kind} is not accepted or not complete.",
                               evidence=bad or ["status.parents is empty"],
                               fix=["Check that parentRefs names an existing Gateway, and that the Gateway API controller runs."] if silent else [])
+
+
+@check("NET-ROUTE-BACKEND", needs=["services", "customresources"])
+def route_backends(c):
+    """Traefik and Istio accept a route with a wrong Service and write no status about it."""
+    for obj, rule, backend, problem in silent_problems(c):
+        ns, kind = obj["metadata"].get("namespace"), obj["kind"]
+        full = f"{backend['ns']}/{backend['name']}"
+        service = c.get("services", backend["ns"], backend["name"])
+        guess = similar(backend["name"], [s["metadata"]["name"] for s in in_namespace(c, "services", backend["ns"])])
+        if problem == "missing":
+            text, fix = f"The Service {full} does not exist.", f"{f'Did you mean {guess}? ' if guess else ''}Create the Service, or correct its name: `kubectl -n {ns} edit {obj['_crd']} {obj['metadata']['name']}`."
+        else:
+            have = short(f"{p['port']}{' (' + p['name'] + ')' if p.get('name') else ''}" for p in service["spec"]["ports"])
+            text, fix = f"The Service {full} has no port {backend['port']}.", f"Use a port of the Service ({have}): `kubectl -n {ns} edit {obj['_crd']} {obj['metadata']['name']}`."
+        yield Finding("NET-ROUTE-BACKEND", kind, ns, obj["metadata"]["name"], text, evidence=[f"rule: {rule['match']} -> {full}:{backend.get('port')}", f"CRD: {obj['_crd']}"], fix=[fix],
+                      group=f"{full}:{backend.get('port')}", variables={"kind": obj["_crd"]}, depends=[key("Service", backend["ns"], backend["name"])])
 
 
 # ------------------------------------------------------------------ policies

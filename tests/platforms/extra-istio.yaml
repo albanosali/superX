@@ -1,0 +1,24 @@
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: {name: mesh-entry, namespace: superx-net}
+spec:
+  selector: {istio: ingressgateway}
+  servers: [{port: {number: 80, name: http, protocol: HTTP}, hosts: ["*.example.test"]}]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: crd-shop, namespace: superx-net}
+spec:
+  hosts: [crd.example.test]
+  gateways: [mesh-entry]
+  http:
+  - {match: [{uri: {prefix: /api}}], route: [{destination: {host: api, port: {number: 80}}}]}
+  - {match: [{uri: {prefix: /}}], route: [{destination: {host: web.superx-net.svc.cluster.local, port: {number: 8080}}}]}
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: {name: crd-broken, namespace: superx-net}
+spec:
+  hosts: [crd-gone.example.test]
+  gateways: [mesh-entry]
+  http: [{route: [{destination: {host: webb, port: {number: 8080}}}]}]

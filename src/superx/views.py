@@ -7,6 +7,7 @@ import yaml
 from .checks.config import references
 from .history import fingerprint, score
 from .models import Severity, key
+from .paths import FOCUS, Paths
 from .util import condition, controller_of, events_for, human, is_finished, is_ready, labels, matches, node_usage, quantity, workload_of
 
 
@@ -179,6 +180,8 @@ TABLES = {
         ("Listeners", lambda c, o: join(f"{x['name']}:{x['port']}" for x in spec(o).get("listeners") or []))]),
     "httproutes": ("Network", "HTTP routes", "HTTPRoute", [
         ("Hosts", lambda c, o: join(spec(o).get("hostnames") or [])), ("Gateways", lambda c, o: join(p.get("name") for p in spec(o).get("parentRefs") or []))]),
+    "openshiftroutes": ("Network", "OpenShift routes", "Route", [
+        ("Host", lambda c, o: spec(o).get("host")), ("Service", lambda c, o: (spec(o).get("to") or {}).get("name"))]),
     "persistentvolumeclaims": ("Storage", "Volume claims", "PersistentVolumeClaim", [
         ("Phase", lambda c, o: status(o).get("phase")), ("Size", lambda c, o: ((spec(o).get("resources") or {}).get("requests") or {}).get("storage")),
         ("Class", lambda c, o: spec(o).get("storageClassName")), ("Volume", lambda c, o: spec(o).get("volumeName"))]),
@@ -251,6 +254,7 @@ class View:
             self.findings.append(item)
             for ref in {self.ref_of(k) for k in finding.keys()} - {None}:
                 self.problems.setdefault(ref, []).append(index)
+        self._paths = None
         self.links = {}     # ref -> [(relation, other ref)]
         self._relate()
 
@@ -290,6 +294,17 @@ class View:
     def card(self, ref):
         resource, ns, name = ref.split("/", 2)
         return {"ref": ref, "kind": self.kind_of(ref), "ns": ns, "name": name, "sev": self.severity(ref)}
+
+    @staticmethod
+    def pod_word(pod):
+        return pod_state(pod) if pod else "unknown"
+
+    @property
+    def paths(self):
+        """The traffic paths. They are built when somebody opens them for the first time."""
+        if self._paths is None:
+            self._paths = Paths(self)
+        return self._paths
 
     # -- relations ------------------------------------------------------------
     def _link(self, source, relation, target, back):
@@ -335,6 +350,11 @@ class View:
             for rule in spec(obj).get("rules") or []:
                 for backend in rule.get("backendRefs") or []:
                     self._link(me, "Sends traffic to", at("Service", backend.get("namespace") or ns, backend.get("name", "")), "Gets traffic from")
+        for obj in c.list("customresources"):
+            data, ns, me = obj.get("_routing"), obj["metadata"].get("namespace"), self.by_uid.get(obj["metadata"].get("uid"))
+            for rule in (data or {}).get("rules") or []:
+                for backend in rule["backends"]:
+                    self._link(me, "Sends traffic to", at(backend["kind"], backend.get("ns") or ns, backend["name"]), "Gets traffic from")
         for obj in c.list("persistentvolumeclaims"):
             me = at("PersistentVolumeClaim", obj["metadata"].get("namespace"), obj["metadata"]["name"])
             self._link(me, "Bound to", at("PersistentVolume", None, spec(obj).get("volumeName") or ""), "Bound to")
@@ -457,7 +477,7 @@ class View:
         return {**self.card(ref), "resource": ref.split("/", 1)[0], "created": meta.get("creationTimestamp"), "deleted": meta.get("deletionTimestamp"),
                 "labels": meta.get("labels") or {}, "facts": facts, "conditions": conditions, "containers": containers, "events": events,
                 "related": [{"relation": r, "total": len(x), "items": x[:60]} for r, x in related.items()],
-                "findings": self.problems.get(ref, []), "note": note, "yaml": yaml.safe_dump(plain, sort_keys=False, allow_unicode=True, width=110)}
+                "findings": self.problems.get(ref, []), "hasPath": ref.split("/", 1)[0] in FOCUS or ref in self.paths.by_ref and not ref.startswith("pods/"), "note": note, "yaml": yaml.safe_dump(plain, sort_keys=False, allow_unicode=True, width=110)}
 
     # -- pictures -------------------------------------------------------------
     def fleet(self) -> dict:

@@ -9,6 +9,7 @@ from .checks import CHECKS
 from .checks.config import leftover_events
 from .checks.custom import inventory
 from .models import AREAS, Finding, Severity, catalog, clean
+from .platform import advice, detect, managed_by
 
 # These findings describe a result. The real cause is another finding, if there is one.
 SYMPTOMS = {"WORK-DEPLOYMENT", "WORK-STATEFULSET", "WORK-DAEMONSET", "NET-NO-READY", "NET-NO-MATCH", "NET-DNS", "NET-CNI",
@@ -50,6 +51,8 @@ class Report:
     hidden: int = 0
     unreadable: dict = field(default_factory=dict)  # resource -> reason
     custom: list = field(default_factory=list)  # one row for each CRD
+    broken: dict = field(default_factory=dict)  # check -> error inside superX
+    platform: object = None
 
     def worst(self):
         return max((f.severity for f in self.findings), default=None)
@@ -141,7 +144,7 @@ def explain_log(finding, lines) -> None:
 
 def scan(cluster, only=(), skip=(), min_severity=Severity.INFO, exclude_namespaces=(), logs=True, log_lines=15,
          progress=lambda text: None) -> Report:
-    raw, skipped = [], {}
+    raw, skipped, broken = [], {}, {}
     for item in CHECKS:
         # Run every check, also the ones that the user filtered out: they can be the cause of a visible finding.
         wanted = [i for i in item.ids if selected(i, only, skip)]
@@ -151,7 +154,12 @@ def scan(cluster, only=(), skip=(), min_severity=Severity.INFO, exclude_namespac
             skipped.update({i: reason for i in wanted})
             continue
         progress(f"check {item.name}")
-        raw += item.run(cluster)
+        try:
+            raw += list(item.run(cluster))
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError) as problem:
+            # One object with an unexpected form must not stop all other checks. It is reported, never hidden.
+            broken[item.name] = f"{type(problem).__name__}: {problem}"
+            skipped.update({i: "error inside superX, please report it" for i in wanted})
 
     findings = drop_repeated_references(merge(raw))
     if cluster.has("events"):
@@ -159,6 +167,11 @@ def scan(cluster, only=(), skip=(), min_severity=Severity.INFO, exclude_namespac
     elif selected("EVT-WARNING", only, skip):
         skipped["EVT-WARNING"] = f"events: {cluster.errors.get('events', 'not collected')}"
     link_causes(findings)
+
+    for item in findings:
+        notes = advice(cluster, item)
+        owner = managed_by(cluster, find_object(cluster, item)) if item.kind != "Namespace" and item.knowledge.area not in ("EVT", "CP") else None
+        item.fix[:0] = [*notes, *([owner] if owner else [])]
 
     chosen = set(cluster.meta.get("selected") or [])
 
@@ -182,7 +195,17 @@ def scan(cluster, only=(), skip=(), min_severity=Severity.INFO, exclude_namespac
     counts = {name: len(cluster.list(name)) for name in ("nodes", "namespaces", "pods", "deployments", "services")}
     if custom:
         counts["CRDs"], counts["custom objects"] = len(custom), sum(row["objects"] for row in custom)
-    return Report(shown, cluster.meta, skipped, counts, len(findings) - len(shown), dict(cluster.errors), custom)
+    return Report(shown, cluster.meta, skipped, counts, len(findings) - len(shown), dict(cluster.errors), custom, broken, detect(cluster))
+
+
+def find_object(cluster, finding):
+    from .views import TABLES
+
+    resource = next((r for r, t in TABLES.items() if t[2] == finding.kind), None)
+    if resource:
+        return cluster.get(resource, finding.namespace, finding.name)
+    return next((o for o in cluster.list("customresources") if o["kind"] == finding.kind and o["metadata"]["name"] == finding.name
+                 and o["metadata"].get("namespace") == finding.namespace), None)
 
 
 def all_ids() -> set:

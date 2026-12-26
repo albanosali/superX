@@ -1,0 +1,15 @@
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: crd-shop, namespace: superx-net}
+spec:
+  virtualhost: {fqdn: crd.example.test}
+  routes:
+  - {conditions: [{prefix: /}], services: [{name: web, port: 8080}]}
+  - {conditions: [{prefix: /api}], services: [{name: api, port: 80}]}
+---
+apiVersion: projectcontour.io/v1
+kind: HTTPProxy
+metadata: {name: crd-broken, namespace: superx-net}
+spec:
+  virtualhost: {fqdn: crd-gone.example.test}
+  routes: [{services: [{name: webb, port: 8080}]}]

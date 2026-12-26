@@ -79,7 +79,7 @@ function tip(event, title, lines) {
 function frame() {
   const s = S.state, c = s.cluster;
   const status = s.scanning ? "Scanning now" : s.snapshot ? "Saved snapshot" : `Scanned ${ago(s.lastTry)}, next in ${span(s.nextScan - now())}`;
-  $("where").replaceChildren(h("b", null, c ? `${c.context} on Kubernetes ${c.version || "?"}` : "Waiting for the first scan"),
+  $("where").replaceChildren(h("b", null, c ? `${c.context} on ${s.platform.id === "vanilla" ? "Kubernetes" : s.platform.name} ${c.version || ""}` : "Waiting for the first scan"),
     h("span", {cls: s.error ? "bad" : ""}, s.error ? "Cluster not reachable" : status));
   $("scan").disabled = s.scanning; $("scan").textContent = s.scanning ? "Scanning" : "Scan now"; $("scan").hidden = s.snapshot;
 }
@@ -96,10 +96,11 @@ function menus() {
   $("nav").replaceChildren(item("#/overview", "overview", "Overview", null), item("#/issues", "issues", "Issues", total, LEVELS.find(l => s.severities[l])),
     item("#/history", "history", "History", null), item("#/map", "map", "Traffic map", null), item("#/learn", "learn", "Check guide", null),
     ...s.menus.map(m => {
+      const extra = m.group === "Network" ? item("#/net", "net", "Traffic paths", null) : null;
       const worst = LEVELS.slice(0, 3).find(l => m.items.some(i => i.worst === l));
       return h("details", {"data-group": m.group, open: first ? ["Cluster", "Workloads", "Network"].includes(m.group) || m.items.some(i => i.id === active) : open.has(m.group) || m.items.some(i => i.id === active)},
         h("summary", null, m.group, worst ? hex(worst) : null),
-        m.items.map(i => item("#/t/" + encodeURIComponent(i.id), i.id, i.label, i.count, LEVELS.slice(0, 3).includes(i.worst) ? i.worst : null, i.error || i.hint)));
+        extra, m.items.map(i => item("#/t/" + encodeURIComponent(i.id), i.id, i.label, i.count, LEVELS.slice(0, 3).includes(i.worst) ? i.worst : null, i.error || i.hint)));
     }));
 }
 function namespaces() {
@@ -314,7 +315,7 @@ async function object(ref) {
   for (const f of mine) if (mine.length === 1 && !S.seen?.has(f.fingerprint)) { (S.seen ??= new Set()).add(f.fingerprint); S.open.add(f.fingerprint); }
   const title = h("div", {cls: "head"}, h("div", null, h("p", null, h("a", {href: "#/t/" + encodeURIComponent(o.resource)}, "All " + o.kind + " objects")),
     h("h1", null, o.name), h("p", {cls: "soft"}, `${o.kind}${o.ns ? " in " + o.ns : ""}, created ${ago(o.created)}${o.deleted ? ", being deleted" : ""}`)), h("div", null, sev(o.sev)));
-  const left = [], right = [];
+  const left = [], right = [], way = o.hasPath ? await api("path?ref=" + encodeURIComponent(ref)).catch(() => null) : null;
   if (mine.length) left.push(h("section", null, h("h2", null, "Issues"), mine.map(f => issue(f))));
   if (o.containers.length) left.push(h("section", null, h("h3", null, "Containers"), o.containers.map(c => h("div", {cls: "box"},
     h("span", {cls: "sev"}, hex(c.ok ? "ok" : c.init && !mine.length ? "done" : "HIGH"), c.name), h("dl", null, h("dt", null, "State"), h("dd", null, c.state + (c.init ? " (init container)" : c.ready ? ", ready" : ", not ready")),
@@ -332,7 +333,8 @@ async function object(ref) {
     r.total > r.items.length ? h("span", {cls: "chip"}, `and ${r.total - r.items.length} more`) : null))));
   right.push(h("section", null, h("h3", null, "YAML"), o.note ? h("p", {cls: "soft"}, o.note) : null, h("pre", null, o.yaml.split("\n").map(line => {
     const m = /^(\s*(?:- )?)([\w./-]+)(:.*)$/.exec(line); return m ? [m[1], h("span", {cls: "k"}, m[2]), m[3] + "\n"] : line + "\n"; }))));
-  return {node: [title, h("div", {cls: "cols"}, h("div", null, left), h("div", null, right))]};
+  const flow = way ? pathMap(way) : null;
+  return {after: flow?.after, node: [title, flow ? h("section", {cls: "net"}, h("h2", null, "Way of the traffic"), flow.node) : null, h("div", {cls: "cols"}, h("div", null, left), h("div", null, right))]};
 }
 const resources = r => ["requests", "limits"].filter(k => r[k]).map(k => `${k} ${Object.entries(r[k]).map(([n, v]) => `${n} ${v}`).join(", ")}`).join("; ") || "nothing set";
 function logs(o) {
@@ -375,8 +377,80 @@ async function map(ns) {
       return g("path", {d: `M${x1} ${y1}C${mid} ${y1} ${mid} ${y2} ${x2} ${y2}`, "data-a": a, "data-b": b});
     }));
   };
-  return {node: [head("Traffic map", "How requests reach the workloads of a namespace, and where they store data. Each hexagon is a Pod.",
+  return {node: [head("Traffic map", "How requests reach the workloads of a namespace, and where they store data. Each hexagon is a Pod. Select an entry or a Service to see its ports and endpoints.",
     choose("m-ns", "Namespace", all.map(n => [n, n]), ns, v => { location.hash = "#/map/" + encodeURIComponent(v); })), h("div", {cls: "scroll"}, plan)], after: () => { draw(); const w = new ResizeObserver(draw); w.observe(plan); stopFleet = () => w.disconnect(); }};
+}
+
+// ------------------------------------------------------------------ traffic paths
+async function paths(ref) {
+  if (ref) { location.replace("#/o/" + encodeURIComponent(ref)); return {node: []}; }
+  const {rows, platform} = await api("paths"), t = S.table.net ??= {text: "", all: false};
+  const box = h("div"), count = h("p", {cls: "soft"});
+  const fill = () => {
+    const hits = rows.filter(r => inScope(r.ns) && (t.all || r.outside) && `${r.kind} ${r.ns} ${r.name} ${r.what} ${r.address}`.toLowerCase().includes(t.text.toLowerCase()));
+    const closed = hits.filter(r => r.state === "bad").length;
+    count.textContent = `${plural(hits.length, "path")}, ${closed ? closed + " closed" : "none closed"}. Select one to see every step, port and endpoint.`;
+    box.replaceChildren(...(hits.length ? hits.slice(0, 400).map(r => h("a", {cls: "line way", href: link(r.ref)}, hex(TONE[r.state]), h("span", {cls: "t"}, `${r.kind} ${r.name}`), h("span", {cls: "when"}, r.ns),
+      h("span", {cls: "d"}, [r.what, r.address ? "from " + r.address : ""].filter(Boolean).join(", ")), h("span", {cls: "d " + r.state}, r.first || r.verdict)))
+      : [h("p", {cls: "empty"}, t.all ? "No path fits." : "Nothing leads into the cluster from outside. Choose \"Every Service\" to see the paths inside the cluster.")]));
+  };
+  fill();
+  const top = head("Traffic paths", null, h("input", {id: "n-text", type: "search", placeholder: "Filter by name, host or port", "aria-label": "Filter paths", value: t.text, oninput: e => { t.text = e.target.value; fill(); }}),
+    pick([["", "Into the cluster"], ["1", "Every Service"]], t.all ? "1" : "", v => { t.all = !!v; render(); }, "Which paths"));
+  top.firstChild.append(count);
+  return {node: [top, h("dl", {cls: "parts"}, h("dt", null, "Platform"), h("dd", null, platform.name), Object.entries(platform.parts).map(([k, v]) => [h("dt", null, k), h("dd", null, v.join(", "))])), box]};
+}
+const TONE = {ok: "ok", warn: "MEDIUM", bad: "CRITICAL"};
+function pathMap(data) {
+  const cards = {}, wires = g("svg", {"aria-hidden": "true"}), tags = h("div", {cls: "tags"}), side = h("div", {cls: "side"});
+  const near = (start, from, to) => { const seen = new Set([start]), todo = [start]; while (todo.length) { const at = todo.pop(); for (const e of data.edges) if (e[from] === at && !seen.has(e[to])) { seen.add(e[to]); todo.push(e[to]); } } return seen; };
+  let chosen = null;
+  const light = id => {
+    const on = id ? new Set([...near(id, "from", "to"), ...near(id, "to", "from")]) : null;
+    for (const [i, c] of Object.entries(cards)) c.classList.toggle("off", !!on && !on.has(i));
+    for (const e of [...wires.children, ...tags.children]) e.classList.toggle("off", !!on && !(on.has(e.dataset.a) && on.has(e.dataset.b)));
+  };
+  const about = n => {
+    chosen = n.id;
+    for (const [i, c] of Object.entries(cards)) c.setAttribute("aria-pressed", String(i === n.id));
+    const doors = (key, other, word) => data.edges.filter(e => e[key] === n.id).map(e => h("li", {cls: e.state}, `${word} ${data.nodes.find(x => x.id === e[other]).title}${e.label ? ": " + e.label : ""}${e.note ? ". " + e.note : ""}`));
+    side.replaceChildren(h("div", null, h("h3", null, `${n.kind} ${n.title}`), n.note ? h("p", {cls: n.state}, n.note) : null, h("dl", null, n.facts.map(([k, v]) => [h("dt", null, k), h("dd", null, v)])),
+      h("ul", null, doors("to", "from", "From"), doors("from", "to", "To")), n.ref && !(n.focus && n.ref === data.ref) ? h("p", null, h("a", {cls: "chip", href: link(n.ref)}, hex(n.sev), `Open ${n.kind} ${n.ref.split("/").pop()}`)) : null));
+  };
+  // long names break after a dot, slash or dash and not in the middle of a word
+  const soft = name => name.split(/(?<=[./-])/).flatMap(part => [part, h("wbr")]);
+  const card = n => cards[n.id] = h("button", {cls: `stop ${n.state}${n.focus ? " focus" : ""}`, "aria-pressed": "false", onclick: () => about(n), onmouseenter: () => light(n.id), onmouseleave: () => light(), onfocus: () => light(n.id), onblur: () => light()},
+    h("small", null, n.kind), h("b", null, soft(n.title)), n.facts.filter(([k]) => ["Ports", "Address", "Listens on", "Host", "Class", "Controller", "Node", "For example", "Name", "Ingress", "Ready"].includes(k)).slice(0, 3).map(([k, v]) => h("small", null, k === "Address" || k === "Ports" || k === "Listens on" ? h("code", null, v) : `${k} ${v}`)),
+    n.note ? h("small", {cls: "why"}, n.note) : null);
+  const plan = h("div", {cls: "path"}, wires, data.columns.map((name, i) => h("section", null, h("h3", null, name), h("div", {cls: "stack"}, data.nodes.filter(n => n.column === i).map(card)))), tags);
+  const draw = () => {
+    const base = plan.getBoundingClientRect(), lines = [], labels = [], used = [];
+    for (const e of data.edges) {
+      const p = cards[e.from].getBoundingClientRect(), q = cards[e.to].getBoundingClientRect(), same = Math.abs(p.left - q.left) < 5;
+      const x1 = p.right - base.left, y1 = p.top + p.height / 2 - base.top, x2 = (same ? q.right : q.left) - base.left, y2 = q.top + q.height / 2 - base.top, bend = same ? x1 + 46 : (x1 + x2) / 2;
+      const d = `M${x1} ${y1}C${bend} ${y1} ${bend} ${y2} ${x2} ${y2}`, mark = {"data-a": e.from, "data-b": e.to};
+      lines.push(g("path", {d, cls: "wire " + e.state, ...mark}));
+      if (e.live) lines.push(g("path", {d, cls: "flow", ...mark}));
+      if (e.state === "bad") { const x = (x1 + x2) / 2, y = (y1 + y2) / 2; lines.push(g("path", {d: `M${x - 7} ${y - 7}l14 14M${x + 7} ${y - 7}l-14 14`, cls: "cut", ...mark})); }
+      if (e.label) {
+        // Labels sit near the target, where lines have already separated. Two labels never cover each other.
+        // If many lines meet at the target, the label moves to the start of its own line.
+        const start = data.edges.filter(o => o.to === e.to).length > 1 && data.edges.filter(o => o.from === e.from).length === 1;
+        const x = start ? x1 + 8 : x2 - 8;
+        let y = (start ? y1 : y2) - 12;
+        while (used.some(u => Math.abs(u[0] - x) < 60 && Math.abs(u[1] - y) < 17)) y += 17;
+        used.push([x, y]);
+        labels.push(h("span", {cls: `tag ${e.state}${start ? " start" : ""}`, title: e.note || e.label, style: {left: x + "px", top: y + "px"}, ...mark}, e.label));
+      }
+    }
+    wires.replaceChildren(...lines); tags.replaceChildren(...labels);
+  };
+  const first = data.nodes.find(n => n.state === "bad" && n.note) || data.nodes.find(n => n.focus);
+  const node = [h("div", {cls: "verdict " + data.state}, h("p", null, h("b", null, data.verdict)), data.breaks.length ? h("ul", null, data.breaks.map(b => h("li", null, b))) : null),
+    h("div", {cls: "scroll"}, plan), side, h("div", {cls: "guide"}, h("section", null, h("h3", null, "What happens to a request"), h("ol", null, data.steps.map(([a, b]) => h("li", null, h("b", null, a + ": "), b)))),
+      data.tests.length ? h("section", null, h("h3", null, "Test it yourself"), data.tests.map(command)) : null)];
+  if (first) about(first);
+  return {node, after: () => { draw(); const watch = new ResizeObserver(draw); watch.observe(plan); stopFleet = () => watch.disconnect(); if (document.fonts) document.fonts.ready.then(draw); }};
 }
 
 // ------------------------------------------------------------------ history
@@ -455,7 +529,7 @@ async function learn(id) {
 
 // ------------------------------------------------------------------ router
 function route() { const [, page = "overview", ...rest] = location.hash.split("/"); return [page || "overview", decodeURIComponent(rest.join("/"))]; }
-const PAGES = {overview, issues, history, map, t: table, o: object, learn};
+const PAGES = {overview, issues, history, map, net: paths, t: table, o: object, learn};
 async function render(fresh) {
   const ticket = ++shown, [page, arg] = route(), s = S.state;
   if (!s) return;

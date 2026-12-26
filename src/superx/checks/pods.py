@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from ..models import Finding, Severity, key
+from ..platform import is_system_namespace
 from ..util import (
     condition,
     duration,
@@ -589,7 +590,7 @@ def user_pods(c):
     """Pods that a normal user is responsible for."""
     for pod in c.list("pods"):
         ns = pod["metadata"].get("namespace", "")
-        if not ns.startswith("kube-") and ns not in ("local-path-storage", "gatekeeper-system") and not is_finished(pod):
+        if not is_system_namespace(ns) and not is_finished(pod):
             yield pod
 
 

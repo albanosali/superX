@@ -143,7 +143,7 @@ class Monitor:
             meta, report = view.c.meta, view.report
             out.update(cluster={"context": meta.get("context"), "server": meta.get("server"), "version": meta.get("version"),
                                 "collected": meta.get("collectedAt"), "scope": meta.get("selected") or []},
-                       score=view.score, severities=report.by_severity(), objects=report.counts, menus=view.menus(),
+                       platform=vars(report.platform), broken=report.broken, score=view.score, severities=report.by_severity(), objects=report.counts, menus=view.menus(),
                        namespaces=sorted(n["metadata"]["name"] for n in view.c.list("namespaces")) or
                        sorted({p["metadata"].get("namespace") for p in view.c.list("pods")}),
                        notChecked=report.skipped, unreadable=report.unreadable)
@@ -290,6 +290,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"findings": view.findings})
             if name == "fleet":
                 return self.reply(200, view.fleet())
+            if name == "path":
+                found = view.paths.focus(query.get("ref", ""))
+                return self.reply(200, found) if found else self.reply(404, {"error": "There is no traffic path for this object."})
+            if name == "paths":
+                return self.reply(200, {"rows": view.paths.overview(), "platform": vars(view.report.platform)})
             if name == "map":
                 return self.reply(200, view.map(query.get("ns", "default")))
             if name == "search":

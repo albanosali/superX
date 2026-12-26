@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import time
 
 from . import __version__
 from .cluster import Cluster, ConnectionProblem, LiveReader
@@ -104,6 +105,16 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--exclude-namespace", action="append", type=comma, metavar="NS", help="leave out findings of these namespaces")
     group.add_argument("--no-logs", action="store_true", help="do not read container logs during the scans")
 
+    p = commands.add_parser("path", parents=[connection], help="show the way of the traffic to or from one object, with all ports")
+    p.add_argument("target", help="for example service/web, ingress/shop, gateway/public, httproute/shop, ingressroute/shop or httpproxy/shop (needs -n)")
+    p.add_argument("--from-snapshot", metavar="FILE", help="use a saved snapshot instead of a live cluster")
+    p.add_argument("-o", "--output", choices=["text", "json"], default="text", help="format (default: text)")
+    p.add_argument("--no-color", action="store_true", help="no colors")
+
+    p = commands.add_parser("validate", parents=[connection], help="test if superX works completely on this cluster and platform")
+    p.add_argument("--from-snapshot", metavar="FILE", help="use a saved snapshot instead of a live cluster")
+    p.add_argument("-o", "--output", choices=["text", "json"], default="text", help="format (default: text)")
+
     p = commands.add_parser("snapshot", parents=[connection], help="save the state of the cluster to a file for a later scan")
     p.add_argument("file", help="file to write, for example cluster.json.gz")
     p.add_argument("--no-logs", action="store_true", help="do not save container logs")
@@ -202,6 +213,34 @@ def command_serve(args) -> int:
         "skip": args.skip, "exclude_namespaces": flat(args.exclude_namespace), "logs": not args.no_logs})
 
 
+def command_path(args) -> int:
+    from .validate import find_path, path_text
+
+    cluster = Cluster.load(args.from_snapshot) if args.from_snapshot else read_cluster(args, progress_for(args))
+    found = find_path(cluster, args.target, flat(args.namespace))
+    if args.output == "json":
+        import json
+        print(json.dumps(found, indent=2, ensure_ascii=False))
+    else:
+        print(path_text(found, Text(use_color(args))))
+    return EXIT_FOUND if found["state"] == "bad" else EXIT_OK
+
+
+def command_validate(args) -> int:
+    from .validate import validate, validate_text
+
+    progress = progress_for(args)
+    started = time.time()
+    cluster = Cluster.load(args.from_snapshot) if args.from_snapshot else read_cluster(args, progress)
+    result = validate(cluster, time.time() - started)
+    if args.output == "json":
+        import json
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print(validate_text(result))
+    return EXIT_OK if result["ok"] else EXIT_FOUND
+
+
 def command_rbac(args) -> int:
     """RBAC has no rule for "all custom resources", so list the ones that exist."""
     import yaml
@@ -251,7 +290,7 @@ def report_connection_problem(problem, args) -> None:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    command = {"scan": command_scan, "serve": command_serve, "snapshot": command_snapshot, "rbac": command_rbac, "explain": command_explain, "checks": command_checks}[args.command]
+    command = {"scan": command_scan, "serve": command_serve, "snapshot": command_snapshot, "path": command_path, "validate": command_validate, "rbac": command_rbac, "explain": command_explain, "checks": command_checks}[args.command]
     try:
         return command(args)
     except ConnectionProblem as problem:
