@@ -1,0 +1,1788 @@
+# superX knowledge base. One entry per check.
+#   what     - what the problem is, in plain words
+#   how      - which components are involved and how they work together
+#   causes   - the usual reasons, most common first
+#   diagnose - commands that prove the cause ({ns} {name} {pod} {container} {node} are filled in)
+#   fix      - general repair steps (the scan adds specific ones in front)
+#   verify   - how to know that the problem is gone
+#   docs     - official documentation
+
+# ---------------------------------------------------------------- control plane
+CP-UNREACHABLE:
+  title: The API server cannot be reached
+  severity: critical
+  what: superX could not talk to kube-apiserver, so nothing else can be checked. kubectl will fail in the same way.
+  how: >-
+    kube-apiserver is the only door into the cluster. kubectl, the scheduler, the controllers and every kubelet talk to it,
+    and it is the only component that reads and writes etcd. When it is down, Pods that already run keep running, because the
+    kubelet and the container runtime work locally. But nothing new is scheduled, repaired or updated.
+  causes:
+  - The kubeconfig points to the wrong cluster or address, or the cluster no longer exists
+  - An HTTP proxy in your shell intercepts the connection (HTTPS_PROXY is set, NO_PROXY is not)
+  - The kube-apiserver container is down, often because etcd is down or a flag in its static Pod manifest is wrong
+  - Certificates have expired (kubeadm certificates are valid for one year)
+  - A firewall, VPN or load balancer blocks port 6443
+  diagnose:
+  - kubectl config current-context
+  - kubectl cluster-info
+  - kubectl get --raw='/readyz?verbose'
+  - "# on a control plane node:"
+  - sudo crictl ps -a | grep -E 'kube-apiserver|etcd'
+  - sudo journalctl -u kubelet --since '15 min ago' | tail -50
+  - sudo kubeadm certs check-expiration
+  fix:
+  - "kind: check that the node container runs with `docker ps`. If it stopped, start it with `docker start <cluster>-control-plane`."
+  - "kubeadm: read the API server log with `sudo crictl logs <container-id>`, then correct /etc/kubernetes/manifests/kube-apiserver.yaml. The kubelet restarts the static Pod by itself after you save the file."
+  verify:
+  - kubectl get --raw='/readyz?verbose'
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-cluster/
+  - https://kubernetes.io/docs/concepts/overview/components/
+
+CP-READYZ:
+  title: The API server reports failed health checks
+  severity: critical
+  what: The /readyz endpoint of kube-apiserver lists at least one internal check that fails.
+  how: >-
+    /readyz is a list of small self-tests inside kube-apiserver. The etcd test matters most, because every object lives in
+    etcd. A load balancer in front of several API servers uses /readyz to decide which one may receive traffic, so a failing
+    server is taken out of rotation.
+  causes:
+  - etcd is down, slow, or has lost quorum
+  - The API server has just started and its start-up hooks are still running
+  - The encryption provider (KMS) cannot be reached
+  diagnose:
+  - kubectl get --raw='/readyz?verbose'
+  - kubectl get --raw='/livez?verbose'
+  - kubectl -n kube-system logs -l component=etcd --tail=50
+  - kubectl -n kube-system logs -l component=kube-apiserver --tail=50
+  fix:
+  - If only `poststarthook` checks fail, wait one or two minutes and scan again.
+  - If `etcd` fails, repair etcd first (disk space, disk latency, certificates, quorum). The API server recovers by itself.
+  verify:
+  - kubectl get --raw='/readyz?verbose' | tail -1
+  docs:
+  - https://kubernetes.io/docs/reference/using-api/health-checks/
+
+CP-COMPONENT:
+  title: A control plane component is not healthy
+  severity: critical
+  what: A static Pod of the control plane (kube-apiserver, etcd, kube-scheduler or kube-controller-manager) is not ready.
+  how: >-
+    On kubeadm and kind clusters the kubelet starts these components from files in /etc/kubernetes/manifests. The kubelet does
+    not need the API server for that, which is how a cluster can start itself. What you see in kube-system is a read-only
+    mirror of the static Pod. If you delete the mirror, the real container is not restarted; change the file instead.
+  causes:
+  - A wrong flag or path in the manifest file, usually after a manual edit
+  - Expired or missing certificates under /etc/kubernetes/pki
+  - etcd has a full or slow disk
+  - The control plane node has too little memory or CPU
+  diagnose:
+  - kubectl -n kube-system get pod {pod} -o wide
+  - kubectl -n kube-system logs {pod} --tail=50
+  - kubectl -n kube-system logs {pod} --previous --tail=50
+  - "# on the control plane node, if kubectl logs does not work:"
+  - sudo crictl ps -a
+  - sudo ls -l /etc/kubernetes/manifests
+  fix:
+  - Read the last log lines. The component normally names the bad flag, file or certificate.
+  - Correct the file in /etc/kubernetes/manifests on that node. The kubelet sees the change and restarts the component.
+  - If certificates have expired, run `sudo kubeadm certs renew all`, then restart the control plane static Pods.
+  verify:
+  - kubectl -n kube-system get pods -l tier=control-plane
+  docs:
+  - https://kubernetes.io/docs/tasks/configure-pod-container/static-pod/
+  - https://kubernetes.io/docs/tasks/debug/debug-cluster/
+
+CP-LEASE:
+  title: The scheduler or controller manager has stopped working
+  severity: critical
+  what: The leader lease of this component is old. The leader renews it every few seconds, so an old lease means that nobody does the work.
+  how: >-
+    kube-scheduler picks a node for each new Pod. kube-controller-manager runs the control loops, for example "this Deployment
+    wants 3 Pods and has 2, so create one". With several control plane nodes only one copy is active, and it proves that with
+    a Lease object in kube-system. No scheduler means new Pods stay Pending without any event. No controller manager means
+    that scaling, rollouts, node failure handling and garbage collection stop.
+  causes:
+  - The static Pod crashes (wrong flag, bad kubeconfig, expired certificate)
+  - The component cannot reach the API server
+  - The control plane node is down
+  diagnose:
+  - kubectl -n kube-system get lease {name} -o yaml
+  - kubectl -n kube-system get pods -l component={name}
+  - kubectl -n kube-system logs -l component={name} --tail=50
+  fix:
+  - Repair the component Pod. Its manifest is /etc/kubernetes/manifests/{name}.yaml on the control plane node.
+  - On a managed cluster (EKS, AKS, GKE) you cannot reach this component. Open a ticket with the provider.
+  verify:
+  - kubectl -n kube-system get lease {name} -o jsonpath='{.spec.renewTime}'
+  docs:
+  - https://kubernetes.io/docs/concepts/architecture/leases/
+  - https://kubernetes.io/docs/concepts/overview/components/
+
+CP-APISERVICE:
+  title: An extension API is not available
+  severity: high
+  what: An aggregated API is registered, but the service behind it does not answer.
+  how: >-
+    Some APIs are not served by kube-apiserver itself. An APIService object tells it to forward a path to a Service in the
+    cluster. metrics-server is the usual example, and `kubectl top` and CPU-based autoscaling depend on it. A dead extension API
+    also blocks namespace deletion, because the namespace controller must list every resource type before it can finish.
+  causes:
+  - The Pods behind the Service are down or not ready
+  - The control plane cannot reach the Pod network (CNI, firewall or NetworkPolicy)
+  - metrics-server rejects the kubelet certificate, which is common on kind
+  - The add-on was removed but its APIService object was left behind
+  diagnose:
+  - kubectl get apiservice {name} -o yaml
+  - kubectl get apiservice | grep False
+  fix:
+  - Repair the Pods behind the Service. Look at their logs first.
+  - "metrics-server on a kind lab: add the argument `--kubelet-insecure-tls`. Do not use it in production."
+  - If the add-on was uninstalled, remove the leftover object with `kubectl delete apiservice {name}`.
+  verify:
+  - kubectl get apiservice {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/apiserver-aggregation/
+
+CP-WEBHOOK:
+  title: An admission webhook can block the cluster
+  severity: high
+  what: A webhook with failurePolicy Fail points to a Service that is missing or has no ready Pods.
+  how: >-
+    Before kube-apiserver stores an object it calls the admission webhooks (Kyverno, cert-manager, Istio and others). With
+    failurePolicy Fail, no answer means that the request is rejected. If the webhook also covers Pods, there can be a deadlock:
+    its own Pods cannot start because the webhook that must approve them is down.
+  causes:
+  - The webhook Pods crashed or cannot be scheduled
+  - The tool was uninstalled but its webhook configuration was left behind
+  - The control plane cannot reach the Pod network
+  diagnose:
+  - kubectl get {kind} {name} -o yaml
+  - kubectl get validatingwebhookconfigurations,mutatingwebhookconfigurations
+  fix:
+  - Repair the Pods of the webhook Service.
+  - If the tool is gone, delete the leftover with `kubectl delete {kind} {name}`.
+  - Exclude kube-system and the namespace of the webhook itself with a `namespaceSelector`, so that a deadlock cannot happen.
+  verify:
+  - kubectl create deployment superx-test --image=nginx --dry-run=server
+  docs:
+  - https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/
+
+CP-CERT-EXPIRY:
+  title: The API server certificate expires soon
+  severity: high
+  what: The TLS certificate of kube-apiserver has expired or will expire soon.
+  how: >-
+    All control plane traffic uses TLS certificates signed by the cluster CA. kubeadm creates them with a validity of one year
+    and renews them during `kubeadm upgrade`. On the day they expire, kubectl, the kubelets and the controllers all lose the
+    API server at the same moment.
+  causes:
+  - The cluster was not upgraded for almost a year, so kubeadm never renewed the certificates
+  diagnose:
+  - "# on a control plane node:"
+  - sudo kubeadm certs check-expiration
+  fix:
+  - Run `sudo kubeadm certs renew all` on every control plane node.
+  - Restart the control plane static Pods. Move each manifest out of /etc/kubernetes/manifests, wait 20 seconds, and move it back.
+  - Copy the new /etc/kubernetes/admin.conf to your kubeconfig.
+  verify:
+  - sudo kubeadm certs check-expiration
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-certs/
+
+CP-ETCD-MEMBERS:
+  title: etcd has an even number of members
+  severity: low
+  what: An even number of etcd members gives no extra safety compared with one member less.
+  how: >-
+    etcd stores the whole cluster state and accepts a write only when a majority (quorum) agrees. With 3 members the quorum is 2,
+    so 1 may fail. With 4 members the quorum is 3, so again only 1 may fail. With 2 members the quorum is 2, so losing either
+    one stops all writes.
+  causes:
+  - A control plane node was added or removed and the work was not finished
+  diagnose:
+  - kubectl -n kube-system get pods -l component=etcd -o wide
+  fix:
+  - Use 3 or 5 control plane nodes. Join the missing node, or remove the extra one with `kubeadm reset` on that node.
+  verify:
+  - kubectl -n kube-system get pods -l component=etcd
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/configure-upgrade-etcd/
+
+CP-CSR-PENDING:
+  title: Certificate requests wait for approval
+  severity: medium
+  what: One or more CertificateSigningRequests have no decision.
+  how: >-
+    A kubelet asks the cluster CA for its certificates with a CSR object. Client certificates for joining nodes are approved
+    automatically. Serving certificates are not. Without a serving certificate, `kubectl logs`, `kubectl exec` and
+    metrics-server can fail for that node.
+  causes:
+  - serverTLSBootstrap is enabled in the kubelet, and nobody approves the serving certificates
+  - A user certificate was requested and forgotten
+  diagnose:
+  - kubectl get csr
+  - kubectl describe csr {name}
+  fix:
+  - Check who asks and for what. Approve a request that you expect with `kubectl certificate approve {name}`.
+  - Reject an unknown request with `kubectl certificate deny {name}`.
+  verify:
+  - kubectl get csr {name}
+  docs:
+  - https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/
+
+# ---------------------------------------------------------------- nodes
+NODE-NOT-READY:
+  title: A node is NotReady
+  severity: critical
+  what: The kubelet on this node still reports, but says that the node cannot run Pods.
+  how: >-
+    The kubelet is the agent on every node. It checks the container runtime, the CNI network and the disk, and writes the result
+    into the Ready condition of its Node object. When Ready is not True, the node controller puts a taint on the node. The
+    scheduler then avoids the node, and after about 5 minutes its Pods are evicted and replaced on other nodes.
+  causes:
+  - The CNI plugin is not installed or its Pod is down. The message says "cni plugin not initialized".
+  - The container runtime (containerd or CRI-O) is stopped
+  - The disk is full or the node has no free memory
+  diagnose:
+  - kubectl describe node {node}
+  - kubectl -n kube-system get pods -o wide --field-selector spec.nodeName={node}
+  - "# on the node (kind: docker exec -it {node} bash):"
+  - systemctl status containerd kubelet
+  - journalctl -u kubelet --since '15 min ago' | tail -50
+  - ls /etc/cni/net.d
+  fix:
+  - If the message is about the CNI, install or repair the network plugin.
+  - If the message is about the runtime, run `sudo systemctl restart containerd`, then `sudo systemctl restart kubelet`.
+  verify:
+  - kubectl wait --for=condition=Ready node/{node} --timeout=120s
+  docs:
+  - https://kubernetes.io/docs/concepts/architecture/nodes/
+  - https://kubernetes.io/docs/tasks/debug/debug-cluster/
+
+NODE-UNKNOWN:
+  title: A node has stopped reporting
+  severity: critical
+  what: The control plane has not heard from the kubelet on this node, so the Ready condition is Unknown.
+  how: >-
+    Each kubelet renews a Lease in the namespace kube-node-lease every 10 seconds. If the renewals stop, the node controller
+    changes Ready to Unknown and taints the node as unreachable. After 5 minutes the Pods are marked for deletion. They stay in
+    Terminating, because only the kubelet can confirm that the containers have really stopped.
+  causes:
+  - The machine or VM is off, frozen or rebooting
+  - The kubelet service has stopped or crashes
+  - The network between the node and the API server is broken
+  - The kubelet client certificate has expired
+  diagnose:
+  - kubectl describe node {node}
+  - kubectl -n kube-node-lease get lease {node} -o yaml
+  - "# on the node:"
+  - systemctl status kubelet
+  - journalctl -u kubelet --since '30 min ago' | tail -50
+  fix:
+  - Check that the machine is on. With kind, run `docker ps -a` and `docker start {node}`.
+  - Start the kubelet with `sudo systemctl restart kubelet`, and read its log if it stops again.
+  - If the node will not come back, remove it with `kubectl delete node {node}`. Its Pods are then replaced on other nodes.
+  verify:
+  - kubectl get node {node}
+  docs:
+  - https://kubernetes.io/docs/concepts/architecture/nodes/
+  - https://kubernetes.io/docs/tasks/debug/debug-cluster/
+
+NODE-PRESSURE:
+  title: A node has too little memory, disk or process IDs
+  severity: high
+  what: The kubelet reports MemoryPressure, DiskPressure or PIDPressure.
+  how: >-
+    The kubelet compares free memory, disk and process IDs with its eviction thresholds. Below a threshold it reports the
+    pressure, taints the node so that no new Pods arrive, and starts to evict Pods. Pods that use more than they requested go
+    first. This protects the node itself, because a node without memory or disk takes every Pod down with it.
+  causes:
+  - Old images, large container logs or emptyDir volumes fill the disk
+  - Pods without memory limits use more than expected
+  - The node is too small for its workload
+  diagnose:
+  - kubectl describe node {node}
+  - kubectl top pods -A --sort-by=memory
+  - "# on the node:"
+  - df -h /var/lib/containerd /var/lib/kubelet /var/log
+  - free -m
+  fix:
+  - "Disk: remove unused images on the node with `sudo crictl rmi --prune`, and find large logs with `sudo du -sh /var/log/pods/* | sort -h | tail`."
+  - "Memory: set memory requests and limits on the biggest Pods, or move them to a larger node."
+  - "PID: find the Pod that starts too many processes, and set podPidsLimit in the kubelet configuration."
+  verify:
+  - kubectl describe node {node} | grep Pressure
+  docs:
+  - https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+
+NODE-NETWORK:
+  title: The network of a node is not configured
+  severity: critical
+  what: The condition NetworkUnavailable is True, so Pods on this node have no working network.
+  how: >-
+    On many clusters a cloud controller or the CNI plugin sets up routes between nodes and then changes this condition to False.
+    Until that happens the node carries a taint and gets no normal Pods.
+  causes:
+  - The CNI agent does not run on this node
+  - The cloud controller cannot create routes, because of missing permissions or a route limit
+  diagnose:
+  - kubectl describe node {node}
+  - kubectl get pods -A -o wide --field-selector spec.nodeName={node}
+  fix:
+  - Repair the CNI Pod on this node and read its log.
+  verify:
+  - kubectl describe node {node} | grep NetworkUnavailable
+  docs:
+  - https://kubernetes.io/docs/concepts/cluster-administration/networking/
+
+NODE-CORDONED:
+  title: A node is cordoned
+  severity: medium
+  what: The node is marked unschedulable. Running Pods stay, but no new Pods are placed there.
+  how: >-
+    `kubectl cordon` and `kubectl drain` set spec.unschedulable on the Node, and the scheduler skips it. This is normal during
+    maintenance. It becomes a problem when somebody forgets `kubectl uncordon`, because the cluster then silently has less capacity.
+  causes:
+  - Maintenance is still running
+  - The node was not uncordoned after maintenance
+  diagnose:
+  - kubectl get node {node}
+  - kubectl describe node {node} | grep -A3 Taints
+  fix:
+  - If the maintenance is finished, run `kubectl uncordon {node}`.
+  verify:
+  - kubectl get node {node}
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/
+
+NODE-OVERCOMMIT:
+  title: Almost all capacity of a node is reserved
+  severity: medium
+  what: The resource requests of the Pods on this node are above 90 percent of what the node can offer.
+  how: >-
+    The scheduler does not look at real usage. It adds up the requests of the Pods and compares the sum with "allocatable",
+    which is the node size minus what is kept for the system. A node can look idle in `kubectl top` and still be full for the
+    scheduler. If another node fails, there may be no room for its Pods.
+  causes:
+  - Requests are set much higher than the real usage
+  - The cluster has too few nodes
+  diagnose:
+  - kubectl describe node {node} | grep -A10 'Allocated resources'
+  - kubectl top node {node}
+  fix:
+  - Compare the requests with the real usage in `kubectl top pods -A`, and lower the requests that are far too high.
+  - Add a node if the usage is really high.
+  verify:
+  - kubectl describe node {node} | grep -A10 'Allocated resources'
+  docs:
+  - https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+
+NODE-POD-CAPACITY:
+  title: A node has almost reached its Pod limit
+  severity: medium
+  what: The number of Pods on this node is close to the maximum. The default is 110.
+  how: >-
+    The kubelet has a fixed limit of Pods per node (maxPods), and the Pod address range of the node is also limited. When either
+    is full, new Pods stay Pending with "Too many pods", even if CPU and memory are free.
+  causes:
+  - Many small Pods on few nodes
+  - Finished Jobs whose Pods were never removed
+  diagnose:
+  - kubectl get pods -A --field-selector spec.nodeName={node} | wc -l
+  fix:
+  - Add nodes, or raise maxPods in the kubelet configuration if the Pod address range of the node is large enough.
+  verify:
+  - kubectl describe node {node} | grep 'Non-terminated Pods'
+  docs:
+  - https://kubernetes.io/docs/setup/best-practices/cluster-large/
+
+NODE-VERSION-SKEW:
+  title: The kubelet version does not fit the API server version
+  severity: high
+  what: The kubelet on this node is newer than kube-apiserver, or more than three minor versions older.
+  how: >-
+    Kubernetes supports a small version difference so that you can upgrade step by step, the control plane first and the nodes
+    after it. A kubelet must never be newer than the API server, and may be at most three minor versions older. Outside this
+    window the kubelet can use API versions or fields that the server does not have.
+  causes:
+  - Nodes were upgraded before the control plane
+  - Nodes were forgotten during several control plane upgrades
+  diagnose:
+  - kubectl version
+  - kubectl get nodes -o wide
+  fix:
+  - "Upgrade the older side, one minor version at a time: `kubectl drain`, `kubeadm upgrade node`, upgrade the kubelet package, restart the kubelet, `kubectl uncordon`."
+  verify:
+  - kubectl get nodes
+  docs:
+  - https://kubernetes.io/releases/version-skew-policy/
+  - https://kubernetes.io/docs/tasks/administer-cluster/kubeadm/kubeadm-upgrade/
+
+# ---------------------------------------------------------------- pods
+POD-CRASHLOOP:
+  title: A container keeps crashing (CrashLoopBackOff)
+  severity: high
+  what: The container starts, stops, and is started again. Between the tries the kubelet waits longer each time, up to 5 minutes by default.
+  how: >-
+    Scheduling, image pull and container start all worked. What fails is the process inside the container. The kubelet sees the
+    process end and follows restartPolicy. CrashLoopBackOff is not the error itself, only the waiting time before the next try.
+    The real reason is in the exit code and in the log of the previous container.
+  causes:
+  - The application stops with an error (configuration, missing variable, database not reachable)
+  - The command or its arguments are wrong
+  - The process finishes normally, but a Deployment expects it to run forever
+  - The application may not write to a path or bind to a port (user ID, read-only file system)
+  diagnose:
+  - kubectl -n {ns} logs {pod} -c {container} --previous --tail=50
+  - kubectl -n {ns} describe pod {pod}
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.status.containerStatuses[*].lastState}'
+  fix:
+  - Correct the reason that the previous log shows, then roll out the change.
+  - "If the container stops too fast to look inside, start a copy with a shell: `kubectl -n {ns} debug {pod} -it --copy-to=debug --container={container} -- sh`."
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+  - https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+
+POD-LIVENESS:
+  title: The liveness or startup probe keeps killing the container
+  severity: high
+  what: The application may be fine, but the kubelet restarts it because the health probe fails.
+  how: >-
+    The kubelet runs the probes. A failed liveness probe means "restart the container", and a failed readiness probe means "send
+    no traffic". A startup probe holds back the other two until the application has started. A liveness probe that is wrong or
+    too strict makes a healthy application restart forever.
+  causes:
+  - The probe uses a wrong port or path
+  - The application needs more time to start than the probe allows
+  - The application is slow under load and does not answer within timeoutSeconds (default 1 second)
+  - The application listens only on 127.0.0.1, but the kubelet calls the Pod IP
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -E 'Liveness|Startup|Unhealthy|Killing'
+  - kubectl -n {ns} logs {pod} -c {container} --previous --tail=50
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.spec.containers[*].livenessProbe}'
+  fix:
+  - Make the port and path of the probe the same as the ones the application really serves.
+  - For a slow start, add a startupProbe. For example, failureThreshold 30 with periodSeconds 10 allows 5 minutes.
+  - Do not let the liveness probe test a database or another service. One slow dependency would then restart all your Pods.
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+
+POD-OOM:
+  title: A container was killed because it used too much memory (OOMKilled)
+  severity: high
+  what: The process used more memory than its limit, and the Linux kernel stopped it (exit code 137).
+  how: >-
+    The memory limit in the Pod spec becomes a cgroup limit on the node. The kernel enforces it, not Kubernetes. CPU above the
+    limit is only slowed down, but memory cannot be slowed down, so the process is killed. The kubelet reports OOMKilled and
+    restarts the container. If a container without a limit is killed, the whole node was out of memory.
+  causes:
+  - The limit is too low for normal work
+  - The application has a memory leak
+  - The runtime does not respect the container limit (for example the heap size of Java or Node.js)
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A8 'Last State'
+  - kubectl -n {ns} top pod {pod} --containers
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.spec.containers[*].resources}'
+  fix:
+  - If usage grows without end, look for a memory leak. A higher limit only delays the next kill.
+  - "Set the heap size of the runtime below the limit, for example `-XX:MaxRAMPercentage=75` for Java."
+  verify:
+  - kubectl -n {ns} top pod {pod} --containers
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/
+  - https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+
+POD-IMAGE-PULL:
+  title: The container image cannot be pulled
+  severity: high
+  what: The node cannot download the image, so the container never starts.
+  how: >-
+    The kubelet asks the container runtime (containerd or CRI-O) to pull the image. The runtime uses the DNS and the network of
+    the node, not the DNS of the cluster. Credentials come from imagePullSecrets of the Pod or its ServiceAccount, or from the
+    node. ErrImagePull is the failed try, and ImagePullBackOff is the waiting time before the next one.
+  causes:
+  - A typing error in the image name or tag, or the tag was deleted
+  - The registry is private and the imagePullSecret is missing or wrong
+  - The node cannot reach the registry (DNS, proxy, firewall)
+  - The registry limits the number of pulls
+  - The image exists only on your laptop and was never loaded into kind
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A15 Events
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.spec.containers[*].image}{"\n"}{.spec.imagePullSecrets}'
+  - "# on the node:"
+  - sudo crictl pull <image>
+  fix:
+  - "For an image that you built locally and use in kind: `kind load docker-image <image> --name <cluster>`. Do not use the tag latest, because Kubernetes then always tries to pull."
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/concepts/containers/images/
+  - https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/
+
+POD-CONFIG-ERROR:
+  title: The container configuration is not valid (CreateContainerConfigError)
+  severity: high
+  what: The image is there, but the kubelet cannot build the container, usually because a ConfigMap, a Secret or a key is missing.
+  how: >-
+    Before the kubelet creates the container it reads every ConfigMap and Secret that the Pod uses as an environment variable. The
+    API server does not check these names when you create the Pod, so the error appears only on the node. The kubelet keeps
+    trying, and the Pod starts by itself as soon as the missing object exists.
+  causes:
+  - The ConfigMap or Secret was not created, or is in another namespace
+  - The object exists, but the key has another name
+  - runAsNonRoot is true, but the image runs as root
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A10 Events
+  - kubectl -n {ns} get configmap,secret
+  fix:
+  - 'If the value is not required, set `optional: true` on the reference.'
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/
+  - https://kubernetes.io/docs/concepts/configuration/secret/
+
+POD-START-ERROR:
+  title: The container runtime cannot start the container
+  severity: high
+  what: The image was pulled, but the first process of the container cannot be started.
+  how: >-
+    The kubelet hands the container to containerd or CRI-O, and that calls runc. runc creates the namespaces and cgroups and then
+    executes the command. If the program does not exist in the image or cannot be executed, there is no process and no
+    application log. The reason is in the Pod events.
+  causes:
+  - The command in the Pod spec does not exist in the image
+  - The image has no shell, but the command uses sh or bash
+  - The file is not executable or was built for another CPU type
+  - A volume is mounted over the folder that contains the program
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A15 Events
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.spec.containers[*].command} {.spec.containers[*].args}'
+  fix:
+  - "Remember the names: `command` in Kubernetes replaces ENTRYPOINT of the image, and `args` replaces CMD. Remove `command` to use the default of the image."
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/
+
+POD-INIT:
+  title: An init container fails, so the application never starts
+  severity: high
+  what: The Pod stays in Init. The normal containers start only after every init container has finished successfully.
+  how: >-
+    The kubelet runs init containers one after the other. They are used to wait for a database, run a migration or prepare files.
+    If one fails, the kubelet repeats it (restartPolicy Always or OnFailure) and does not touch the application containers. That is
+    why the log of the application container is empty.
+  causes:
+  - The init script stops with an error
+  - The init container waits for a Service that does not exist yet
+  - A mounted ConfigMap or Secret has the wrong content
+  diagnose:
+  - kubectl -n {ns} logs {pod} -c {container} --tail=50
+  - kubectl -n {ns} logs {pod} -c {container} --previous --tail=50
+  - kubectl -n {ns} describe pod {pod}
+  fix:
+  - Correct the reason that the log of the init container shows, then roll out the change.
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-init-containers/
+  - https://kubernetes.io/docs/concepts/workloads/pods/init-containers/
+
+POD-UNSCHEDULABLE:
+  title: No node can run the Pod (Pending)
+  severity: high
+  what: The scheduler checked every node and rejected all of them.
+  how: >-
+    kube-scheduler works in two steps. First it filters out nodes that do not fit (resources, taints, node selector, affinity,
+    volumes). Then it scores the rest and picks the best one. If the filter leaves no node, the Pod stays Pending and the
+    scheduler writes a FailedScheduling event with the number of nodes for each reason. It tries again when the cluster changes.
+  causes:
+  - The Pod requests more CPU or memory than any node has free
+  - nodeSelector or affinity matches no node
+  - The nodes have a taint that the Pod does not tolerate
+  - The PersistentVolumeClaim of the Pod is not bound
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A10 Events
+  - kubectl get nodes --show-labels
+  - kubectl describe nodes | grep -E 'Name:|Taints|cpu |memory '
+  fix: []
+  verify:
+  - kubectl -n {ns} get pod {pod} -o wide
+  docs:
+  - https://kubernetes.io/docs/concepts/scheduling-eviction/kube-scheduler/
+  - https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/
+
+POD-NO-SCHEDULER:
+  title: The Pod is ignored by every scheduler
+  severity: high
+  what: The Pod is Pending, but no scheduler has looked at it. There is no FailedScheduling event.
+  how: >-
+    Each Pod names its scheduler in spec.schedulerName (default "default-scheduler"). Only that scheduler handles the Pod. If it
+    does not run, nobody reports an error and the Pod waits forever.
+  causes:
+  - kube-scheduler is down
+  - schedulerName contains a typing error, or that custom scheduler is not installed
+  diagnose:
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.spec.schedulerName}'
+  - kubectl -n kube-system get pods -l component=kube-scheduler
+  - kubectl -n kube-system get lease kube-scheduler
+  fix:
+  - If kube-scheduler is down, repair it first. The Pod is then scheduled by itself.
+  - If schedulerName is wrong, correct it in the workload.
+  verify:
+  - kubectl -n {ns} get pod {pod} -o wide
+  docs:
+  - https://kubernetes.io/docs/tasks/extend-kubernetes/configure-multiple-schedulers/
+
+POD-GATED:
+  title: The Pod waits for a scheduling gate
+  severity: info
+  what: The Pod has a scheduling gate, so the scheduler does not look at it yet. This is intended.
+  how: >-
+    Scheduling gates let a controller (for example a queue or quota system) hold a Pod until it is allowed to run. The controller
+    removes the gate when the time has come.
+  causes:
+  - The controller that owns the gate has not released the Pod yet, or it does not run
+  diagnose:
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.spec.schedulingGates}'
+  fix:
+  - Check the controller that owns the gate.
+  verify:
+  - kubectl -n {ns} get pod {pod}
+  docs:
+  - https://kubernetes.io/docs/concepts/scheduling-eviction/pod-scheduling-readiness/
+
+POD-SANDBOX:
+  title: The Pod network or sandbox cannot be created
+  severity: high
+  what: The Pod is on a node but stays in ContainerCreating, because the kubelet cannot prepare its sandbox.
+  how: >-
+    Before any of your containers starts, the container runtime creates a sandbox (the pause container). It holds the network
+    namespace that all containers of the Pod share. Then the runtime calls the CNI plugin, which gives the Pod its IP address. If
+    the runtime or the CNI plugin fails here, no container can start. When many Pods on one node show this error, the node has
+    the problem and not your application.
+  causes:
+  - The CNI plugin Pod on this node is down or not installed
+  - The address range of the node has no free IP
+  - containerd or runc has a wrong configuration, or containerd is stopped
+  - The pause image cannot be pulled
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A10 Events
+  - kubectl -n kube-system get pods -o wide --field-selector spec.nodeName={node}
+  - "# on the node (kind: docker exec -it {node} bash):"
+  - journalctl -u containerd --since '15 min ago' | tail -50
+  - ls /etc/cni/net.d /opt/cni/bin
+  fix: []
+  verify:
+  - kubectl -n {ns} get pod {pod} -o wide
+  docs:
+  - https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/
+  - https://kubernetes.io/docs/tasks/administer-cluster/migrating-from-dockershim/troubleshooting-cni-plugin-related-errors/
+
+POD-VOLUME-MOUNT:
+  title: A volume cannot be mounted
+  severity: high
+  what: The Pod is on a node but stays in ContainerCreating, because one of its volumes is not ready.
+  how: >-
+    All volumes must be ready before the containers start. For a disk, the attach controller first connects it to the node and
+    then the CSI driver mounts it. For a ConfigMap or Secret volume, the kubelet reads the object and writes it as files. The
+    kubelet repeats this until it works.
+  causes:
+  - The ConfigMap or Secret in the volume does not exist in this namespace
+  - The disk is still attached to another node (ReadWriteOnce)
+  - The CSI driver does not run on this node
+  - The NFS server or the path cannot be reached
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -A10 Events
+  - kubectl -n {ns} get configmap,secret,pvc
+  - kubectl get volumeattachment
+  fix: []
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/concepts/storage/volumes/
+  - https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+
+POD-CREATING-STUCK:
+  title: The Pod is stuck in ContainerCreating
+  severity: medium
+  what: The Pod has a node, but its containers have not started for some time and no error event was found.
+  how: >-
+    Between "scheduled" and "running" the kubelet creates the sandbox, asks the CNI for an IP, mounts the volumes and pulls the
+    images. Without an error event it is normally still pulling a large image, or the events have expired. They are kept for one hour
+    by default.
+  causes:
+  - A large image or a slow registry
+  - The kubelet on the node hangs
+  diagnose:
+  - kubectl -n {ns} describe pod {pod}
+  - kubectl describe node {node}
+  fix:
+  - Wait for the image pull. If nothing changes, read the kubelet log on the node.
+  verify:
+  - kubectl -n {ns} get pod {pod} --watch
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+
+POD-NOT-READY:
+  title: The Pod runs but is not Ready
+  severity: medium
+  what: The container runs, but the readiness probe fails, so the Pod gets no traffic.
+  how: >-
+    The kubelet runs the readiness probe and writes the result into the Pod status. The EndpointSlice controller then marks the
+    Pod as not ready, and kube-proxy (or Cilium) stops sending Service traffic to it. The container is not restarted, so this
+    problem is easy to miss. The Pod says Running, but READY says 0/1.
+  causes:
+  - The probe uses a wrong port or path
+  - The application is still starting, or waits for a dependency
+  - The application listens only on 127.0.0.1
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -E 'Readiness|Unhealthy'
+  - kubectl -n {ns} logs {pod} -c {container} --tail=50
+  - kubectl -n {ns} port-forward pod/{pod} 8080:<container-port>
+  fix:
+  - Make the port and path of the probe the same as the ones the application really serves.
+  - If the application waits for a dependency, repair the dependency. The Pod becomes Ready by itself.
+  verify:
+  - kubectl -n {ns} wait --for=condition=Ready pod/{pod} --timeout=60s
+  docs:
+  - https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+
+POD-TERMINATING:
+  title: The Pod is stuck in Terminating
+  severity: medium
+  what: The Pod was deleted, but it is still there long after its grace period.
+  how: >-
+    A delete only sets a deletion time. The kubelet sends SIGTERM, waits for the grace period (default 30 seconds), sends SIGKILL,
+    removes the volumes and confirms. Only then does the API server remove the object. If the node is gone nobody confirms, and
+    if a finalizer is set the object waits for its controller.
+  causes:
+  - The node is down or does not report
+  - A finalizer is set, and its controller does not run
+  - A volume cannot be unmounted
+  diagnose:
+  - kubectl -n {ns} get pod {pod} -o jsonpath='{.metadata.finalizers} {.spec.nodeName}'
+  - kubectl get node {node}
+  fix:
+  - If the node is down, repair or remove the node. The Pod then disappears.
+  - "Last resort: `kubectl -n {ns} delete pod {pod} --grace-period=0 --force`. This only removes the object. The container may still run, which can damage data when a StatefulSet starts a second copy."
+  verify:
+  - kubectl -n {ns} get pod {pod}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+  - https://kubernetes.io/docs/tasks/run-application/force-delete-stateful-set-pod/
+
+POD-EVICTED:
+  title: Pods were evicted from a node
+  severity: medium
+  what: The kubelet stopped these Pods to protect the node. The failed Pod objects stay visible until they are removed.
+  how: >-
+    When a node runs out of memory or disk, the kubelet evicts Pods. Pods that use more than their request go first, so Pods
+    without requests are the first victims. The Deployment creates a new Pod on another node, and the old object remains as a record.
+  causes:
+  - The node had memory or disk pressure
+  - The Pod used more ephemeral storage than its limit (logs, emptyDir)
+  diagnose:
+  - kubectl -n {ns} describe pod {pod} | grep -E 'Reason|Message'
+  - kubectl describe nodes | grep -A6 Conditions
+  fix:
+  - Set memory and ephemeral-storage requests, so that the scheduler reserves room and the Pod is not the first victim.
+  - Remove the old objects with `kubectl -n {ns} delete pods --field-selector status.phase=Failed`. Read the messages first, because this deletes all failed Pods in the namespace.
+  verify:
+  - kubectl -n {ns} get pods --field-selector status.phase=Failed
+  docs:
+  - https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/
+
+POD-FAILED:
+  title: A Pod has failed and is not restarted
+  severity: medium
+  what: All containers of the Pod have stopped, at least one with an error, and nothing starts it again.
+  how: >-
+    With restartPolicy Never the kubelet does not restart containers. The Pod also ends in Failed when the node refuses it at
+    start, for example because its resources were taken in the meantime. Only a controller such as a Deployment or a Job creates a new Pod.
+  causes:
+  - The program ended with an error
+  - The node was shut down or refused the Pod
+  diagnose:
+  - kubectl -n {ns} logs {pod} --tail=50
+  - kubectl -n {ns} describe pod {pod}
+  fix:
+  - Correct the reason that the log shows, delete the Pod and create it again.
+  verify:
+  - kubectl -n {ns} get pod {pod}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/
+
+POD-RESTARTS:
+  title: A container restarts often
+  severity: medium
+  what: The container runs at the moment, but it has restarted several times and the last restart is recent.
+  how: >-
+    The kubelet restarts a container that stops. After it has run for 10 minutes without a problem, the waiting time is reset. An
+    application that crashes every hour therefore never shows CrashLoopBackOff, but users still see short outages.
+  causes:
+  - The application crashes from time to time (memory, unhandled error, lost connection)
+  - The liveness probe sometimes fails under load
+  diagnose:
+  - kubectl -n {ns} logs {pod} -c {container} --previous --tail=50
+  - kubectl -n {ns} describe pod {pod} | grep -A8 'Last State'
+  fix:
+  - Find the reason in the exit code and in the previous log.
+  verify:
+  - kubectl -n {ns} get pod {pod}
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/
+
+# ---------------------------------------------------------------- workloads
+WORK-DEPLOYMENT:
+  title: A Deployment has fewer available Pods than wanted
+  severity: high
+  what: Some or all replicas are not available.
+  how: >-
+    A Deployment does not create Pods itself. It creates a ReplicaSet for each version of the Pod template, and the ReplicaSet
+    creates the Pods. During a rollout the new ReplicaSet grows and the old one shrinks, but only while the new Pods become Ready.
+    If the new version is broken the rollout stops, and the old Pods keep serving. This finding is normally a result, and the
+    real problem is in the Pods.
+  causes:
+  - The Pods crash, cannot be scheduled or are not Ready
+  - The ReplicaSet may not create Pods (quota, policy, missing ServiceAccount)
+  diagnose:
+  - kubectl -n {ns} rollout status deployment/{name} --timeout=10s
+  - kubectl -n {ns} describe deployment {name}
+  - kubectl -n {ns} get replicasets,pods
+  fix:
+  - Solve the Pod problem first.
+  - If the last change caused it, go back with `kubectl -n {ns} rollout undo deployment/{name}`.
+  verify:
+  - kubectl -n {ns} rollout status deployment/{name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/controllers/deployment/
+
+WORK-CREATE-FAILED:
+  title: The controller is not allowed to create Pods
+  severity: high
+  what: The workload exists, but the API server rejects every Pod that its controller tries to create. There is no Pod to look at.
+  how: >-
+    kube-controller-manager creates the Pods for ReplicaSets, StatefulSets, DaemonSets and Jobs. Each new Pod goes through admission in the
+    API server (ServiceAccount, ResourceQuota, LimitRange, Pod Security and webhooks). A rejection is not shown in `kubectl get
+    pods`. It is only in the events and conditions of the controller object.
+  causes:
+  - The ServiceAccount does not exist
+  - A ResourceQuota is used up, or it requires requests and limits that the Pod does not have
+  - Pod Security admission forbids the Pod settings
+  - An admission webhook rejects the Pod or is down
+  diagnose:
+  - kubectl -n {ns} get events --field-selector reason=FailedCreate
+  - kubectl -n {ns} describe replicaset
+  - kubectl -n {ns} describe resourcequota
+  fix: []
+  verify:
+  - kubectl -n {ns} get pods
+  docs:
+  - https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/
+  - https://kubernetes.io/docs/concepts/policy/resource-quotas/
+
+WORK-STATEFULSET:
+  title: A StatefulSet is not complete
+  severity: high
+  what: The StatefulSet has fewer ready Pods than wanted.
+  how: >-
+    A StatefulSet gives each Pod a fixed name (db-0, db-1) and its own PersistentVolumeClaim. By default it starts them one after
+    the other and waits until each one is Ready. One broken Pod therefore blocks all Pods after it. The PVCs are kept when you delete or scale
+    down the StatefulSet.
+  causes:
+  - The first broken Pod in the order blocks the rest
+  - The PVC of a Pod is not bound
+  - The Pod is stuck on a node that is down
+  diagnose:
+  - kubectl -n {ns} get pods,pvc
+  - kubectl -n {ns} describe statefulset {name}
+  fix:
+  - Repair the Pod with the lowest number that is not Ready. The others follow.
+  verify:
+  - kubectl -n {ns} rollout status statefulset/{name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-statefulset/
+
+WORK-DAEMONSET:
+  title: A DaemonSet does not run on every node
+  severity: high
+  what: At least one node misses a ready Pod of this DaemonSet.
+  how: >-
+    A DaemonSet runs one Pod on each matching node. Network plugins, kube-proxy, log collectors and storage drivers use it. If such
+    an agent is missing, only that node has the problem, for example no network or no disks for its Pods.
+  causes:
+  - The Pod crashes on some nodes
+  - The node is NotReady or has no free resources
+  - A new taint on the node is not tolerated
+  diagnose:
+  - kubectl -n {ns} describe daemonset {name}
+  - kubectl -n {ns} get pods -o wide
+  fix:
+  - Repair the Pods that are not Ready, and compare the nodes that work with the nodes that do not.
+  verify:
+  - kubectl -n {ns} rollout status daemonset/{name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/controllers/daemonset/
+
+WORK-JOB-FAILED:
+  title: A Job has failed
+  severity: medium
+  what: The Job reached its retry limit or its time limit and will not try again.
+  how: >-
+    The Job controller creates Pods until the wanted number has finished successfully. Each failed Pod counts against backoffLimit
+    (default 6), and activeDeadlineSeconds limits the total time. After that the Job is Failed for good. A CronJob simply creates the next
+    Job at the next time.
+  causes:
+  - The program ends with an error
+  - The time limit is too short
+  diagnose:
+  - kubectl -n {ns} describe job {name}
+  - kubectl -n {ns} logs -l job-name={name} --tail=50
+  fix:
+  - Correct the reason that the Pod log shows. Then delete the Job and create it again, because the Pod template of a Job cannot be changed.
+  verify:
+  - kubectl -n {ns} get job {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/controllers/job/
+
+WORK-CRONJOB:
+  title: A CronJob does not run
+  severity: low
+  what: The CronJob is suspended, so no new Jobs are created.
+  how: >-
+    The CronJob controller creates a Job each time the schedule matches. With spec.suspend set to true it skips every run until you
+    change it back. Jobs that already run are not touched.
+  causes:
+  - Somebody paused the CronJob and forgot it
+  diagnose:
+  - kubectl -n {ns} get cronjob {name}
+  fix:
+  - "If it should run again: `kubectl -n {ns} patch cronjob {name} -p '{\"spec\":{\"suspend\":false}}'`."
+  verify:
+  - kubectl -n {ns} get cronjob {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/
+
+WORK-HPA:
+  title: Autoscaling cannot read its metrics
+  severity: medium
+  what: The HorizontalPodAutoscaler cannot calculate the number of replicas, so it does not scale.
+  how: >-
+    The HPA controller asks the metrics API every 15 seconds. metrics-server collects CPU and memory from each kubelet and serves them there.
+    A percentage target is measured against the request of the container. Without a request there is no 100 percent, so no result.
+  causes:
+  - metrics-server is not installed or does not work
+  - The containers have no CPU or memory request
+  - The target workload does not exist
+  diagnose:
+  - kubectl -n {ns} describe hpa {name}
+  - kubectl get apiservice v1beta1.metrics.k8s.io
+  - kubectl -n {ns} top pods
+  fix: []
+  verify:
+  - kubectl -n {ns} get hpa {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+
+WORK-HPA-MAX:
+  title: Autoscaling has reached its maximum
+  severity: low
+  what: The HPA wants more replicas than maxReplicas allows.
+  how: >-
+    The HPA calculates the wanted replicas from the current load and then limits the result to minReplicas and maxReplicas. At the
+    maximum, more load makes each Pod slower instead of adding Pods.
+  causes:
+  - The load has grown
+  - The target value is too low, or the Pods have too few resources
+  diagnose:
+  - kubectl -n {ns} describe hpa {name}
+  fix:
+  - "If the nodes have room, raise the limit: `kubectl -n {ns} patch hpa {name} -p '{\"spec\":{\"maxReplicas\":<n>}}'`."
+  verify:
+  - kubectl -n {ns} get hpa {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+
+WORK-PDB:
+  title: A PodDisruptionBudget blocks node maintenance
+  severity: medium
+  what: The budget allows no Pod to be evicted at the moment, so `kubectl drain` on these nodes will hang.
+  how: >-
+    `kubectl drain` does not delete Pods, it asks the eviction API. The API server checks the PodDisruptionBudget and refuses when
+    too few healthy Pods would be left. A budget with minAvailable equal to the number of replicas can never allow an eviction.
+  causes:
+  - minAvailable is equal to the replica count, or maxUnavailable is 0
+  - Some Pods are already unhealthy, so there is no reserve
+  diagnose:
+  - kubectl -n {ns} describe pdb {name}
+  fix:
+  - Run at least one replica more than minAvailable, or use `maxUnavailable` set to 1.
+  - If Pods are unhealthy, repair them first.
+  verify:
+  - kubectl -n {ns} get pdb {name}
+  docs:
+  - https://kubernetes.io/docs/tasks/run-application/configure-pdb/
+  - https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
+
+# ---------------------------------------------------------------- network
+NET-NO-MATCH:
+  title: The Service selector matches no Pods
+  severity: high
+  what: The Service has a selector, but no Pod in the namespace has these labels. Every connection to the Service fails.
+  how: >-
+    A Service finds its Pods only by labels. The EndpointSlice controller compares the selector with the Pod labels and writes the
+    IPs into EndpointSlices. kube-proxy or Cilium reads them and programs the forwarding rules on each node. An empty list means that
+    the Service has an IP and a DNS name, but nothing behind it.
+  causes:
+  - A typing error in the selector or in the Pod labels
+  - The workload is scaled to zero or was never deployed
+  - The Service and the Pods are in different namespaces
+  diagnose:
+  - kubectl -n {ns} get service {name} -o jsonpath='{.spec.selector}'
+  - kubectl -n {ns} get pods --show-labels
+  - kubectl -n {ns} get endpointslices -l kubernetes.io/service-name={name}
+  fix: []
+  verify:
+  - kubectl -n {ns} get endpointslices -l kubernetes.io/service-name={name}
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+  - https://kubernetes.io/docs/concepts/services-networking/service/
+
+NET-NO-READY:
+  title: The Service has Pods, but none of them is Ready
+  severity: high
+  what: The selector is correct, but all matching Pods are not Ready. Clients get "connection refused" or a timeout.
+  how: >-
+    Only Ready Pods receive traffic from a Service. A Pod that crashes, or whose readiness probe fails, stays in the EndpointSlice with
+    ready set to false, and kube-proxy ignores it. The Service itself is fine. Repair the Pods and the traffic returns by itself.
+  causes:
+  - The Pods crash or fail their readiness probe
+  diagnose:
+  - kubectl -n {ns} get endpointslices -l kubernetes.io/service-name={name} -o yaml
+  - kubectl -n {ns} get pods
+  fix:
+  - Solve the Pod problem first. The Service needs no change.
+  verify:
+  - kubectl -n {ns} get endpointslices -l kubernetes.io/service-name={name}
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/
+
+NET-TARGET-PORT:
+  title: The Service sends traffic to a port that the Pods do not have
+  severity: high
+  what: targetPort of the Service does not fit the ports of the Pods.
+  how: >-
+    A Service has two ports. `port` is what clients use, and `targetPort` is the port in the container. targetPort can be a number or the
+    name of a container port. If the name does not exist in the Pod, the endpoint gets no port and the Service does not work. A number is
+    used as it is, so a wrong number gives "connection refused".
+  causes:
+  - The port name in the Pod and in the Service are different
+  - The application was changed to another port
+  diagnose:
+  - kubectl -n {ns} get service {name} -o jsonpath='{.spec.ports}'
+  - kubectl -n {ns} get pods -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].ports}{"\n"}{end}'
+  fix: []
+  verify:
+  - kubectl -n {ns} get endpointslices -l kubernetes.io/service-name={name}
+  docs:
+  - https://kubernetes.io/docs/concepts/services-networking/service/
+
+NET-LB-PENDING:
+  title: A LoadBalancer Service has no external address
+  severity: medium
+  what: The external IP stays in "pending".
+  how: >-
+    Kubernetes itself does not create load balancers. The cloud controller of your provider, or a tool like MetalLB or Cilium LB IPAM, sees the
+    Service and assigns an address. On kind and bare metal nothing does this by default, so the address stays pending. The Service still
+    works inside the cluster and through its NodePort.
+  causes:
+  - No load balancer controller is installed (kind, bare metal)
+  - The cloud controller has no permission, or a quota is used up
+  - The address pool is empty
+  diagnose:
+  - kubectl -n {ns} describe service {name}
+  fix:
+  - "kind: run cloud-provider-kind on your laptop, or use a NodePort with extraPortMappings, or `kubectl port-forward`."
+  - "Bare metal: install MetalLB or configure Cilium LB IPAM with an address pool."
+  - "Cloud: read the events of the Service and the log of the cloud controller manager."
+  verify:
+  - kubectl -n {ns} get service {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/services-networking/service/
+  - https://kind.sigs.k8s.io/docs/user/loadbalancer/
+
+NET-DNS:
+  title: The cluster DNS does not work
+  severity: critical
+  what: CoreDNS has no ready Pod, or not all of its Pods are ready. Pods cannot find Services by name.
+  how: >-
+    The kubelet writes the IP of the kube-dns Service into /etc/resolv.conf of each Pod. A name like web.shop.svc.cluster.local goes to
+    CoreDNS, and CoreDNS answers from the Services that it watches in the API server. Other names are forwarded to the DNS of the node. When
+    CoreDNS is down almost every application fails, often with messages that look like network errors.
+  causes:
+  - No CNI is installed, so the CoreDNS Pods stay Pending or in ContainerCreating
+  - A DNS loop, because /etc/resolv.conf of the node points to 127.0.0.1 or 127.0.0.53. CoreDNS then stops with "Loop detected".
+  - A mistake in the Corefile (ConfigMap coredns)
+  diagnose:
+  - kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide
+  - kubectl -n kube-system logs -l k8s-app=kube-dns --tail=50
+  - kubectl -n kube-system get service kube-dns
+  - kubectl run dnstest --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
+  fix:
+  - If the CoreDNS Pods are Pending, repair the CNI or the nodes first.
+  - If the log says "Loop detected", set resolvConf in the kubelet configuration to a file with real DNS servers, for example /run/systemd/resolve/resolv.conf.
+  - After a change of the Corefile, run `kubectl -n kube-system rollout restart deployment coredns`.
+  verify:
+  - kubectl run dnstest --rm -it --restart=Never --image=busybox:1.36 -- nslookup kubernetes.default
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/
+
+NET-PROXY:
+  title: Nothing seems to implement Services on the nodes
+  severity: high
+  what: superX found neither kube-proxy nor a known replacement. Service IPs may not work.
+  how: >-
+    The ClusterIP of a Service is virtual. No network card has it. kube-proxy runs on each node and programs iptables, IPVS or nftables rules
+    that change the ClusterIP into the IP of a Pod. Cilium can do the same with eBPF, and then kube-proxy is not needed. Without either, Pods can
+    reach each other by Pod IP but not through a Service.
+  causes:
+  - kube-proxy was removed for Cilium, but Cilium was not installed with kubeProxyReplacement
+  - The kube-proxy DaemonSet was deleted
+  - Your distribution runs it in another way that superX does not know. In that case you can ignore this finding.
+  diagnose:
+  - kubectl -n kube-system get daemonsets
+  - "# on a node:"
+  - sudo iptables-save | grep KUBE-SERVICES | head
+  fix:
+  - "kubeadm: install it again with `sudo kubeadm init phase addon kube-proxy --kubeconfig /etc/kubernetes/admin.conf`."
+  - "Cilium: set `kubeProxyReplacement=true` in the Helm values."
+  verify:
+  - kubectl run svctest --rm -it --restart=Never --image=busybox:1.36 -- nc -zv kubernetes.default 443
+  docs:
+  - https://kubernetes.io/docs/reference/networking/virtual-ips/
+
+NET-CNI:
+  title: The Pod network (CNI) is not healthy
+  severity: critical
+  what: The network plugin is missing or does not run on every node.
+  how: >-
+    Kubernetes defines how the Pod network must behave, but it does not include one. A CNI plugin (Cilium, Calico, Flannel, kindnet) runs as a
+    DaemonSet. Its agent on each node gives IP addresses to Pods and connects them to the other nodes. Until it writes its configuration to
+    /etc/cni/net.d, the kubelet reports the node as NotReady. A new kubeadm cluster is NotReady for exactly this reason.
+  causes:
+  - No CNI was installed after `kubeadm init`, or kind was created with disableDefaultCNI
+  - The CNI agent crashes on some nodes
+  - The Pod network range does not fit the configuration of the plugin
+  diagnose:
+  - kubectl get pods -A -o wide | grep -E 'cilium|calico|flannel|kindnet|weave|antrea'
+  - kubectl describe nodes | grep -i -E 'cni|network'
+  fix:
+  - Install a CNI that fits your cluster. For the training labs this is Cilium.
+  - If the agent crashes, read its log. The reason is often a wrong API server address, a port conflict or an old kernel.
+  verify:
+  - kubectl get nodes
+  docs:
+  - https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/network-plugins/
+  - https://kubernetes.io/docs/concepts/cluster-administration/addons/
+
+NET-INGRESS-BACKEND:
+  title: An Ingress points to a Service or port that does not exist
+  severity: high
+  what: Requests to this host or path end with an error such as 503 or 404.
+  how: >-
+    An Ingress is only a routing rule. An ingress controller reads it and configures its proxy. The rule names a Service in the same
+    namespace, and the controller sends the request to the Pods behind that Service. The API server does not check that the Service exists.
+  causes:
+  - A typing error in the Service name or port
+  - The Service is in another namespace, which an Ingress cannot use
+  diagnose:
+  - kubectl -n {ns} describe ingress {name}
+  - kubectl -n {ns} get services
+  fix: []
+  verify:
+  - kubectl -n {ns} describe ingress {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/services-networking/ingress/
+
+NET-INGRESS-CLASS:
+  title: No controller handles this Ingress
+  severity: medium
+  what: The Ingress has no class that exists in the cluster, so probably no controller reads it.
+  how: >-
+    Several ingress controllers can run in one cluster. spec.ingressClassName says which one is responsible. Without it, the IngressClass that is
+    marked as default is used. If there is neither, the Ingress is stored but nothing happens and there is no error message.
+  causes:
+  - No ingress controller is installed
+  - ingressClassName is missing or misspelled, and there is no default class
+  diagnose:
+  - kubectl get ingressclass
+  - kubectl -n {ns} get ingress {name}
+  fix:
+  - Install a controller, or set spec.ingressClassName to an existing class.
+  - For new projects use the Gateway API. The community project ingress-nginx was retired in March 2026 and gets no more security fixes.
+  verify:
+  - kubectl -n {ns} get ingress {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/services-networking/ingress-controllers/
+  - https://kubernetes.io/docs/concepts/services-networking/gateway/
+
+NET-POLICY-DNS:
+  title: A NetworkPolicy blocks DNS
+  severity: medium
+  what: The policy limits outgoing traffic, and no rule allows port 53. The Pods cannot resolve any name.
+  how: >-
+    Without a policy, all traffic is allowed. As soon as one policy with type Egress selects a Pod, everything outgoing that is not allowed is
+    dropped. That includes DNS. The CNI plugin enforces this silently, so the application shows "could not resolve host" or a timeout.
+  causes:
+  - A default-deny policy was added without a rule for DNS
+  diagnose:
+  - kubectl -n {ns} get networkpolicy
+  - kubectl -n {ns} describe networkpolicy {name}
+  - kubectl -n {ns} exec {pod} -- nslookup kubernetes.default
+  fix: []
+  verify:
+  - kubectl -n {ns} exec {pod} -- nslookup kubernetes.default
+  docs:
+  - https://kubernetes.io/docs/concepts/services-networking/network-policies/
+
+NET-GATEWAY:
+  title: A Gateway API object is not accepted
+  severity: high
+  what: A Gateway or a route has a condition that is False, so traffic does not flow as configured.
+  how: >-
+    The Gateway API has three layers. A GatewayClass names the controller, a Gateway opens the listeners (ports, host names, TLS), and an HTTPRoute
+    connects a host or path to a Service. The controller writes its answer into the conditions Accepted, Programmed and ResolvedRefs. The
+    message of the condition is normally exact.
+  causes:
+  - The GatewayClass does not exist, or its controller does not run
+  - The route points to a Service that does not exist
+  - The listener does not allow routes from this namespace
+  - The TLS Secret is missing
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl get gatewayclass
+  fix:
+  - Correct what the message of the condition says.
+  - A route may use a Service in another namespace only if a ReferenceGrant there allows it.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://gateway-api.sigs.k8s.io/
+  - https://kubernetes.io/docs/concepts/services-networking/gateway/
+
+# ---------------------------------------------------------------- storage
+STOR-PVC-PENDING:
+  title: A PersistentVolumeClaim is not bound (Pending)
+  severity: high
+  what: The claim has no volume, so Pods that use it cannot start.
+  how: >-
+    A PVC is a request for storage. The StorageClass names a provisioner (a CSI driver) that creates a matching PersistentVolume, and the volume
+    controller binds the two. With volumeBindingMode WaitForFirstConsumer the volume is created only when a Pod uses the claim, so that the
+    disk is created where the Pod runs. In that case Pending is normal until a Pod exists.
+  causes:
+  - The StorageClass does not exist
+  - No StorageClass is set, and there is no default class
+  - The provisioner does not run, or the storage is full
+  - "With static volumes: no PV has the same class, access mode and enough space"
+  diagnose:
+  - kubectl -n {ns} describe pvc {name}
+  - kubectl get storageclass
+  - kubectl get pv
+  fix: []
+  verify:
+  - kubectl -n {ns} get pvc {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+  - https://kubernetes.io/docs/concepts/storage/storage-classes/
+
+STOR-PVC-LOST:
+  title: A PersistentVolumeClaim has lost its volume
+  severity: critical
+  what: The claim was bound, but its PersistentVolume no longer exists. The data may be gone.
+  how: >-
+    The PVC remembers the name of its PV. If somebody deletes the PV object, the claim becomes Lost. Whether the data still exists depends on the
+    storage system and on the reclaim policy.
+  causes:
+  - The PersistentVolume was deleted by hand
+  diagnose:
+  - kubectl -n {ns} get pvc {name} -o jsonpath='{.spec.volumeName}'
+  - kubectl get pv
+  fix:
+  - Do not delete the PVC yet. Check in the storage system whether the disk still exists.
+  - If the disk exists, create the PV again with the same name and with claimRef pointing to this claim.
+  - If not, restore the data from a backup into a new claim.
+  verify:
+  - kubectl -n {ns} get pvc {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+
+STOR-PV-STATE:
+  title: A PersistentVolume is Failed or Released
+  severity: low
+  what: The volume is no longer used by a claim and cannot be used again without manual work.
+  how: >-
+    When a PVC is deleted, the reclaim policy decides. Delete removes the disk. Retain keeps the disk and the data, and the PV becomes Released. A
+    Released PV is not given to a new claim, because it still contains old data. Failed means that the automatic removal did not work.
+  causes:
+  - The reclaim policy is Retain (this protects your data)
+  - The CSI driver could not delete the disk
+  diagnose:
+  - kubectl describe pv {name}
+  fix:
+  - "To use the volume and its data again: `kubectl patch pv {name} -p '{\"spec\":{\"claimRef\":null}}'`. Any matching claim can then bind to it and read the old data."
+  - If the data is not needed, delete the PV, and also delete the disk in the storage system.
+  verify:
+  - kubectl get pv {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+
+STOR-DEFAULT-CLASS:
+  title: The default StorageClass is missing or not unique
+  severity: low
+  what: Claims without a class name depend on exactly one default StorageClass.
+  how: >-
+    If a PVC has no storageClassName, the API server fills in the class with the annotation is-default-class. Without a default the claim stays
+    Pending. With several defaults the newest one is used, which may not be the one that you expect.
+  causes:
+  - A second storage driver was installed and also marked its class as default
+  - No class is marked as default
+  diagnose:
+  - kubectl get storageclass
+  fix:
+  - "Set the default: `kubectl annotate storageclass <name> storageclass.kubernetes.io/is-default-class=true --overwrite`."
+  - "Remove it from the others: `kubectl annotate storageclass <name> storageclass.kubernetes.io/is-default-class=false --overwrite`."
+  verify:
+  - kubectl get storageclass
+  docs:
+  - https://kubernetes.io/docs/tasks/administer-cluster/change-default-storage-class/
+
+STOR-ATTACH:
+  title: A disk cannot be attached to or detached from a node
+  severity: high
+  what: A VolumeAttachment reports an error, so the Pod waits for its disk.
+  how: >-
+    For network disks the attach/detach controller creates a VolumeAttachment, and the CSI driver connects the disk to the node. A ReadWriteOnce disk
+    can be used by one node only. If the old node is down and does not confirm the detach, the disk is not free for the new node.
+  causes:
+  - The disk is still attached to another node
+  - The CSI controller does not run or has no permission in the cloud
+  - The node has reached its maximum number of disks
+  diagnose:
+  - kubectl describe volumeattachment {name}
+  - kubectl get pods -A | grep -i csi
+  fix:
+  - Check that the CSI controller Pods run, and read their log.
+  - "If the old node is really switched off, tell Kubernetes with the taint: `kubectl taint nodes <node> node.kubernetes.io/out-of-service=nodeshutdown:NoExecute`. The disk is then released."
+  verify:
+  - kubectl get volumeattachment {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/storage/persistent-volumes/
+  - https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/
+
+# ---------------------------------------------------------------- configuration
+CFG-MISSING-REF:
+  title: A workload uses an object that does not exist
+  severity: medium
+  what: The Pod template names a ConfigMap, Secret, PVC or ServiceAccount that is not in the namespace.
+  how: >-
+    Kubernetes does not check these names when you create a workload. The mistake shows up later and in different places. The kubelet reports a missing
+    ConfigMap or Secret, the scheduler reports a missing PVC, and the ReplicaSet reports a missing ServiceAccount. Pods that already run
+    continue, but the next restart fails.
+  causes:
+  - The object was not created, or was deleted
+  - The object is in another namespace
+  - A typing error in the name
+  diagnose:
+  - kubectl -n {ns} get configmap,secret,pvc,serviceaccount
+  fix: []
+  verify:
+  - kubectl -n {ns} get pods
+  docs:
+  - https://kubernetes.io/docs/concepts/configuration/configmap/
+  - https://kubernetes.io/docs/concepts/configuration/secret/
+
+CFG-NS-TERMINATING:
+  title: A namespace is stuck in Terminating
+  severity: medium
+  what: The namespace was deleted, but Kubernetes cannot remove everything inside it.
+  how: >-
+    The namespace controller lists every resource type in the namespace and deletes the objects. It stops when an extension API does not answer,
+    or when an object has a finalizer that nobody removes. The conditions of the namespace name the exact reason.
+  causes:
+  - An APIService is not available, so the controller cannot list its objects
+  - Objects have finalizers, and their operator was already uninstalled
+  diagnose:
+  - kubectl get namespace {name} -o yaml
+  - kubectl get apiservice | grep False
+  - kubectl api-resources --verbs=list --namespaced -o name | xargs -n1 kubectl get -n {name} --ignore-not-found --show-kind
+  fix:
+  - Repair or delete the APIService that is not available. This is the most common reason.
+  - Install the operator again so that it can clean up its objects.
+  - Remove a finalizer by hand only if you know what it protects. Do not remove the finalizer of the namespace itself, because it leaves objects behind.
+  verify:
+  - kubectl get namespace {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+  - https://kubernetes.io/docs/tasks/administer-cluster/namespaces/
+
+CFG-QUOTA:
+  title: A ResourceQuota is almost or completely used
+  severity: medium
+  what: The namespace has used at least 90 percent of a quota. New Pods or objects will be rejected at 100 percent.
+  how: >-
+    The API server checks the quota each time an object is created. If the new object would go above the limit, the request is rejected. During a
+    rolling update there are more Pods than normal for a short time, so an update can fail even though the application runs.
+  causes:
+  - The namespace has grown
+  - Requests are higher than needed
+  - Finished objects were not removed
+  diagnose:
+  - kubectl -n {ns} describe resourcequota {name}
+  fix:
+  - Lower requests that are too high, remove objects that are not needed, or raise the quota.
+  verify:
+  - kubectl -n {ns} describe resourcequota {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/policy/resource-quotas/
+
+# ---------------------------------------------------------------- security
+SEC-PRIVILEGED:
+  title: Containers have dangerous access to the node
+  severity: low
+  what: These workloads run privileged, use a namespace of the host, or mount a sensitive path of the host.
+  how: >-
+    Normally namespaces, cgroups and capabilities separate a container from the node. privileged switches most of this off. An attacker who takes over
+    such a container controls the node, and through the kubelet credentials also a part of the cluster. System agents need it (CNI, CSI). Normal
+    applications do not.
+  causes:
+  - The setting was copied from an example
+  - It was used to work around a permission problem
+  diagnose:
+  - kubectl -n {ns} get pods -o yaml | grep -n -E 'privileged|hostNetwork|hostPID|hostPath'
+  fix:
+  - Remove the setting, and add only the single capability that is needed.
+  - "Protect the namespace: `kubectl label namespace {ns} pod-security.kubernetes.io/enforce=baseline`. Test first with `--dry-run=server`."
+  verify:
+  - kubectl label --dry-run=server --overwrite namespace {ns} pod-security.kubernetes.io/enforce=baseline
+  docs:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/
+
+SEC-CLUSTER-ADMIN:
+  title: A ServiceAccount or a wide group has full cluster rights
+  severity: medium
+  what: cluster-admin is given to a ServiceAccount outside kube-system, or to a very wide group.
+  how: >-
+    A ClusterRoleBinding connects a user, group or ServiceAccount with a ClusterRole. Each Pod gets a token of its ServiceAccount. If this account is
+    cluster-admin, everybody who can run a command in the Pod can read all Secrets and delete everything.
+  causes:
+  - An installation guide used cluster-admin to keep things simple
+  - A test binding was not removed
+  diagnose:
+  - kubectl get clusterrolebinding {name} -o yaml
+  - kubectl auth can-i --list --as=system:serviceaccount:<namespace>:<name>
+  fix:
+  - Create a Role with only the needed verbs and resources, bind it, test it, and then delete the wide binding.
+  verify:
+  - kubectl get clusterrolebinding {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+
+SEC-ANONYMOUS:
+  title: Users without login have rights in the cluster
+  severity: critical
+  what: A binding gives rights to system:anonymous or system:unauthenticated.
+  how: >-
+    A request without credentials is not always refused. The API server can treat it as the user system:anonymous in the group system:unauthenticated,
+    and then RBAC decides. By default this user can read only the health and version information. Any other binding opens the cluster to everybody
+    who can reach the API server.
+  causes:
+  - The binding was created to work around a login problem
+  diagnose:
+  - kubectl get {kind} {name} -o yaml
+  - kubectl auth can-i --list --as=system:anonymous
+  fix:
+  - Delete the binding, unless you know exactly why it is there. kubeadm uses kubeadm:bootstrap-signer-clusterinfo for joining nodes, and superX ignores that one.
+  verify:
+  - kubectl auth can-i --list --as=system:anonymous
+  docs:
+  - https://kubernetes.io/docs/reference/access-authn-authz/rbac/
+  - https://kubernetes.io/docs/concepts/security/rbac-good-practices/
+
+# ---------------------------------------------------------------- best practice
+BP-RESOURCES:
+  title: Containers have no resource requests or no memory limit
+  severity: low
+  what: The scheduler does not know how much these containers need, and nothing stops them from using all memory of the node.
+  how: >-
+    Requests are used by the scheduler to find a node. Limits are enforced by the kernel on the node. A Pod without both has the lowest quality class
+    (BestEffort) and is evicted first when the node has no memory. A CPU limit is optional, because it only slows the container down.
+  causes:
+  - The values were never set
+  diagnose:
+  - kubectl -n {ns} top pods --containers
+  fix:
+  - "Measure first, then set the values: `kubectl -n {ns} set resources deployment <name> --requests=cpu=100m,memory=128Mi --limits=memory=256Mi`."
+  - Set defaults for the whole namespace with a LimitRange.
+  verify:
+  - kubectl -n {ns} get pods -o custom-columns=NAME:.metadata.name,QOS:.status.qosClass
+  docs:
+  - https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/
+  - https://kubernetes.io/docs/concepts/policy/limit-range/
+
+BP-PROBES:
+  title: Containers have no readiness probe
+  severity: info
+  what: Kubernetes sends traffic to these Pods as soon as the process starts, even if the application is not ready yet.
+  how: >-
+    Without a readiness probe a running container counts as Ready. During a rollout users can then get errors, because the old Pod is removed before the
+    new one can really answer.
+  causes:
+  - The probe was never set
+  diagnose:
+  - kubectl -n {ns} describe pods | grep -E '^Name:|Readiness'
+  fix:
+  - Add a readinessProbe to containers that serve traffic through a Service.
+  verify:
+  - kubectl -n {ns} describe pods | grep Readiness
+  docs:
+  - https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
+
+BP-IMAGE-TAG:
+  title: Images use the tag latest or no tag
+  severity: low
+  what: You cannot know which version runs, and two Pods of the same Deployment can run different code.
+  how: >-
+    A tag is only a label in the registry and can be moved to another image. With latest, Kubernetes pulls the image at each start, so a restart can
+    silently bring a new version. A rollback does not help, because the old and the new template name the same tag.
+  causes:
+  - No tag was written, which means latest
+  diagnose:
+  - kubectl -n {ns} get pods -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.containers[*].image}{"\n"}{end}'
+  fix:
+  - Use a fixed version, or better a digest (image@sha256:...).
+  verify:
+  - kubectl -n {ns} get pods -o jsonpath='{.items[*].spec.containers[*].image}'
+  docs:
+  - https://kubernetes.io/docs/concepts/containers/images/
+
+BP-BARE-POD:
+  title: Pods run without a controller
+  severity: info
+  what: These Pods were created directly. If their node fails, nobody creates them again.
+  how: >-
+    The kubelet restarts containers on the same node, but it cannot move a Pod. Only a controller (Deployment, StatefulSet, DaemonSet or Job)
+    creates a replacement on another node.
+  causes:
+  - The Pod was started by hand for a test
+  diagnose:
+  - kubectl -n {ns} get pods
+  fix:
+  - Put the Pod template into a Deployment, or delete the Pod if it was only a test.
+  verify:
+  - kubectl -n {ns} get pods
+  docs:
+  - https://kubernetes.io/docs/concepts/workloads/controllers/
+
+# ---------------------------------------------------------------- events
+EVT-WARNING:
+  title: Warning events that no other check explains
+  severity: low
+  what: The cluster reported warnings about an object for which superX has no specific finding.
+  how: >-
+    Components write events when something notable happens. The scheduler, the kubelet and the controllers all do this. Events are kept for one hour by default, so
+    they show recent problems only. superX lists the ones that no other check covers, so that nothing is hidden from you.
+  causes:
+  - Depends on the event. Read the message.
+  diagnose:
+  - kubectl -n {ns} get events --field-selector type=Warning --sort-by=.lastTimestamp
+  fix:
+  - Read the message and look at the object that it names. If the event does not repeat, the problem may already be over.
+  verify:
+  - kubectl -n {ns} get events --field-selector type=Warning
+  docs:
+  - https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/
+
+# ---------------------------------------------------------------- custom resource definitions
+CRD-NOT-ESTABLISHED:
+  title: A CustomResourceDefinition is not active
+  severity: high
+  what: The CRD exists, but the API server does not serve its API. Nobody can create or read objects of this type.
+  how: >-
+    A CRD teaches the API server a new object type, for example Certificate or CiliumNetworkPolicy. The API server checks the names and the
+    schema, and then sets the condition Established to True. Only after that can the operator of the add-on work with these objects.
+  causes:
+  - Another CRD or a built-in type already uses the same kind, plural or short name in this API group
+  - The schema of the CRD has an error
+  diagnose:
+  - kubectl describe crd {name}
+  - kubectl get crd {name} -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+  fix:
+  - Read the message of the condition. If there is a name conflict, remove the add-on that you do not need.
+  - Apply the CRD again from the release that fits the version of your operator.
+  verify:
+  - kubectl wait --for=condition=Established crd/{name} --timeout=60s
+  docs:
+  - https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
+
+CRD-TERMINATING:
+  title: A CustomResourceDefinition is stuck in Terminating
+  severity: high
+  what: The CRD was deleted, but its objects cannot be removed.
+  how: >-
+    When you delete a CRD, Kubernetes first deletes every object of this type. The finalizer customresourcecleanup on the CRD waits for that. If an
+    object has a finalizer of its own, only its operator can remove it. When the operator was uninstalled first, nobody does this and the deletion hangs.
+  causes:
+  - The operator was uninstalled before its custom resources
+  - An object has a finalizer whose controller does not work
+  diagnose:
+  - kubectl get crd {name} -o jsonpath='{.metadata.deletionTimestamp} {.metadata.finalizers}'
+  - kubectl get {name} -A
+  fix:
+  - Install the operator again, and wait until it has cleaned up its objects.
+  - If this is not possible, remove the finalizers of the remaining objects one by one. Things that they protect outside the cluster (disks, DNS records, cloud resources) then stay behind.
+  verify:
+  - kubectl get crd {name}
+  docs:
+  - https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/
+  - https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+
+CRD-CONVERSION:
+  title: The conversion webhook of a CRD does not work
+  severity: high
+  what: The CRD has several versions and needs a webhook to translate between them, but the webhook has no working Pod.
+  how: >-
+    An object is stored in etcd in one version only, the storage version. When a client asks for another version, the API server calls the conversion
+    webhook of the operator. If it does not answer, reading, writing and even deleting these objects can fail. Because the garbage collector must read them
+    too, this can also block the deletion of namespaces.
+  causes:
+  - The Pods of the operator are down
+  - The operator was uninstalled, but the CRD was left behind
+  - The control plane cannot reach the Pod network
+  diagnose:
+  - kubectl get crd {name} -o jsonpath='{.spec.conversion}'
+  - kubectl get {name} -A
+  fix:
+  - Repair the Pods of the operator that owns the webhook.
+  - If the operator is gone, install it again before you remove its objects and its CRDs.
+  verify:
+  - kubectl get {name} -A
+  docs:
+  - https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/
+
+CRD-STORED-VERSION:
+  title: Objects may still be stored in an old CRD version
+  severity: low
+  what: The CRD lists more than one stored version. Before an old version can be removed, all objects must be rewritten.
+  how: >-
+    status.storedVersions remembers every version that was ever used to write objects to etcd. A new operator release often adds a version and later removes the
+    old one. The API server refuses a CRD without a version that is still in this list, so a later upgrade of the add-on can fail.
+  causes:
+  - The operator was upgraded, but its objects were not migrated
+  diagnose:
+  - kubectl get crd {name} -o jsonpath='{.status.storedVersions}'
+  fix:
+  - "Follow the upgrade guide of the operator. It normally has a migration step."
+  - "By hand: write every object again in the new version, then remove the old version from status.storedVersions."
+  verify:
+  - kubectl get crd {name} -o jsonpath='{.status.storedVersions}'
+  docs:
+  - https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definition-versioning/
+
+# ---------------------------------------------------------------- custom resources
+CR-UNHEALTHY:
+  title: A custom resource reports a problem
+  severity: medium
+  what: The status of this object says that it is not ready, has failed or is degraded.
+  how: >-
+    A custom resource is only a record of what you want. A controller, normally called an operator, reads it, does the work and writes the result into
+    status. Most operators use conditions such as Ready, Synced or Available with a reason and a message. superX reads these for every object of every CRD.
+    The message comes from the operator itself, so it is the best place to start.
+  causes:
+  - The spec of the object has a mistake (a wrong name, reference or value)
+  - Something that the operator needs is missing, for example a Secret, a permission or another object
+  - The Pods or volumes that the operator created do not work
+  - The operator cannot reach an outside system
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  - kubectl -n {ns} get {kind} {name} -o jsonpath='{.status}'
+  - kubectl -n {ns} get events --field-selector involvedObject.name={name}
+  fix:
+  - Correct what the message of the condition says.
+  - If the message is not enough, read the log of the operator. Its Pods are often in a namespace of their own.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/extend-kubernetes/api-extension/custom-resources/
+  - https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
+
+CR-TERMINATING:
+  title: A custom resource is stuck in Terminating
+  severity: medium
+  what: The object was deleted, but a finalizer keeps it.
+  how: >-
+    Operators set a finalizer so that they can clean up before the object disappears, for example delete a cloud disk or a DNS record. Kubernetes only marks the object
+    as deleted and waits until the operator removes the finalizer. If the operator does not run or its clean-up fails, the object stays forever, and it also
+    blocks the deletion of its namespace.
+  causes:
+  - The operator was uninstalled or does not run
+  - The clean-up fails, for example because a login is missing
+  diagnose:
+  - kubectl -n {ns} get {kind} {name} -o jsonpath='{.metadata.deletionTimestamp} {.metadata.finalizers}'
+  - kubectl -n {ns} describe {kind} {name}
+  fix:
+  - Check that the operator runs, and read its log for this object.
+  - "Last resort: `kubectl -n {ns} patch {kind} {name} --type=merge -p '{\"metadata\":{\"finalizers\":null}}'`. The clean-up is then skipped, so things outside the cluster may stay behind."
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/
+
+CR-NOT-RECONCILED:
+  title: No controller seems to work on these custom resources
+  severity: medium
+  what: The objects have no status, or their status belongs to an older version of the spec.
+  how: >-
+    Each change of the spec raises metadata.generation. The operator copies this number into status.observedGeneration when it has seen the change. An empty status or
+    an old number means that the operator has not worked on the object. The API server still accepts the object without a warning, so it looks as if everything is fine.
+  causes:
+  - The operator is not installed, only its CRDs
+  - The operator does not run, or has no permission for this namespace
+  - The operator watches only some namespaces or labels
+  - Some operators never write a status. In that case you can ignore this finding.
+  diagnose:
+  - kubectl -n {ns} get {kind} {name} -o jsonpath='{.metadata.generation} {.status}'
+  - kubectl get pods -A | grep -i -E 'operator|controller|manager'
+  fix:
+  - Check that the operator of this CRD is installed and running, and read its log.
+  verify:
+  - kubectl -n {ns} get {kind} {name} -o jsonpath='{.status}'
+  docs:
+  - https://kubernetes.io/docs/concepts/extend-kubernetes/operator/
+
+CR-POLICY-REPORT:
+  title: A policy report has failed results
+  severity: low
+  what: A policy engine such as Kyverno found objects that break a policy.
+  how: >-
+    Policy engines check existing objects in the background and write the results into PolicyReport objects. In audit mode nothing is blocked. If somebody changes the
+    policy to enforce, the same objects are rejected the next time they are created.
+  causes:
+  - Workloads do not follow the policy yet
+  diagnose:
+  - kubectl -n {ns} describe {kind} {name}
+  fix:
+  - Correct the objects named in the report, or define an exception in the policy.
+  verify:
+  - kubectl -n {ns} get {kind} {name}
+  docs:
+  - https://kubernetes.io/docs/concepts/security/pod-security-standards/

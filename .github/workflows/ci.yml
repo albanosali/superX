@@ -1,0 +1,41 @@
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests
+      - run: pytest -q
+  kind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install .
+      - run: kind create cluster --wait 120s
+      - name: A new cluster has no serious problem
+        run: superx scan --fail-on high
+      - name: The broken lab is found
+        run: |
+          kubectl apply -f examples/broken-lab.yaml
+          sleep 150
+          superx scan -n superx-lab -o json -f report.json
+          for id in POD-CRASHLOOP POD-IMAGE-PULL POD-OOM POD-CONFIG-ERROR POD-VOLUME-MOUNT POD-UNSCHEDULABLE POD-INIT \
+                    POD-START-ERROR WORK-CREATE-FAILED WORK-JOB-FAILED NET-NO-MATCH NET-TARGET-PORT NET-INGRESS-BACKEND STOR-PVC-PENDING; do
+            jq -e --arg id "$id" 'any(.findings[]; .id == $id)' report.json > /dev/null || { echo "missing $id"; exit 1; }
+          done

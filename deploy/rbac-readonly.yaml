@@ -1,0 +1,82 @@
+# A read-only account for superX. It cannot change anything.
+#
+# It has no access to Secrets. RBAC cannot allow "names only", so list access would also
+# allow reading the values. Without it, superX skips the checks that compare Secret names.
+#
+# Custom resources need one more role, because RBAC has no rule for "all CRDs". Create it with an
+# admin kubeconfig:  superx rbac | kubectl apply -f -
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: superx
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: superx-reader
+rules:
+- apiGroups: [""]
+  resources: [nodes, namespaces, pods, services, events, configmaps, serviceaccounts, persistentvolumeclaims,
+              persistentvolumes, resourcequotas]
+  verbs: [list]
+- apiGroups: [""]
+  resources: [pods/log]
+  verbs: [get]
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [list]
+- apiGroups: [apps]
+  resources: [deployments, replicasets, statefulsets, daemonsets]
+  verbs: [list]
+- apiGroups: [batch]
+  resources: [jobs, cronjobs]
+  verbs: [list]
+- apiGroups: [autoscaling]
+  resources: [horizontalpodautoscalers]
+  verbs: [list]
+- apiGroups: [policy]
+  resources: [poddisruptionbudgets]
+  verbs: [list]
+- apiGroups: [networking.k8s.io]
+  resources: [ingresses, ingressclasses, networkpolicies]
+  verbs: [list]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gatewayclasses, gateways, httproutes]
+  verbs: [list]
+- apiGroups: [storage.k8s.io]
+  resources: [storageclasses, volumeattachments]
+  verbs: [list]
+- apiGroups: [coordination.k8s.io]
+  resources: [leases]
+  verbs: [list]
+- apiGroups: [apiregistration.k8s.io]
+  resources: [apiservices]
+  verbs: [list]
+- apiGroups: [admissionregistration.k8s.io]
+  resources: [validatingwebhookconfigurations, mutatingwebhookconfigurations]
+  verbs: [list]
+- apiGroups: [certificates.k8s.io]
+  resources: [certificatesigningrequests]
+  verbs: [list]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterrolebindings, rolebindings]
+  verbs: [list]
+- apiGroups: [apiextensions.k8s.io]
+  resources: [customresourcedefinitions]
+  verbs: [list]
+- nonResourceURLs: [/readyz]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: superx-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: superx-reader
+subjects:
+- kind: ServiceAccount
+  name: superx
+  namespace: kube-system

@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "superx-k8s"
+description = "Finds problems in a Kubernetes cluster, explains them and shows how to fix them"
+readme = "README.md"
+requires-python = ">=3.9"
+dynamic = ["version"]
+dependencies = ["kubernetes>=28", "PyYAML>=6", "urllib3>=1.26"]
+classifiers = ["Environment :: Console", "Programming Language :: Python :: 3", "Topic :: System :: Systems Administration"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.scripts]
+superx = "superx.cli:main"
+
+[project.urls]
+Repository = "https://github.com/albanosali/superX"
+
+[tool.setuptools.dynamic]
+version = {attr = "superx.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+superx = ["knowledge.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 160
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["B023", "B904", "E501"]
