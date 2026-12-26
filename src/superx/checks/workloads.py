@@ -103,7 +103,7 @@ def replicas(c):
             text = f"{have} of {want} replicas are available" + (", and the rollout has stopped." if stalled else ".")
             yield Finding(check_id, kind, ns, name, text, evidence=evidence,
                           severity=Severity.HIGH if not have else Severity.MEDIUM,
-                          depends=[key(kind, ns, name), *map(pod_key, own)], variables={"pod": own[0]["metadata"]["name"] if own else None})
+                          depends=[key(kind, ns, name), *map(pod_key, own), *(key("Node", None, p["spec"]["nodeName"]) for p in own if not is_ready(p) and p["spec"].get("nodeName"))], variables={"pod": own[0]["metadata"]["name"] if own else None})
 
 
 @check("WORK-DAEMONSET", needs=["daemonsets", "pods"])

@@ -146,6 +146,10 @@ class LiveServer:
                 saved = real.get(_name(obj, name))
                 if saved:
                     obj["metadata"] = saved["metadata"]
+                    if obj.get("status") != saved.get("status"):  # some parts of a status, such as an approval, cannot be imported
+                        obj.pop("status", None)
+                        if "status" in saved:
+                            obj["status"] = saved["status"]
                     obj.pop("_specChanged", None)
                     if "_specChanged" in saved:
                         obj["_specChanged"] = saved["_specChanged"]

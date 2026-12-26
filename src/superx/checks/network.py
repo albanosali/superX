@@ -4,7 +4,7 @@ from ..models import Finding, Severity, key
 from ..paths import silent_problems
 from ..util import condition, duration, is_finished, is_ready, labels, matches, pod_key, short, similar, workload_of
 from . import check
-from .nodes import broken_nodes
+from .nodes import broken_nodes, node_key
 
 
 def in_namespace(c, resource, ns) -> list:
@@ -35,7 +35,7 @@ def services(c):
                 continue
             yield Finding("NET-NO-READY", "Service", ns, name, f"None of the {len(own)} Pods behind this Service is Ready.",
                           evidence=[f"Pods: {short(p['metadata']['name'] for p in own)}"],
-                          depends=[pod_key(p) for p in own] + [key(*workload(c, p)) for p in own])
+                          depends=[pod_key(p) for p in own] + [key(*workload(c, p)) for p in own] + [k for p in own for k in node_key(p["spec"].get("nodeName"))])
         yield from target_ports(ns, name, spec, own)
 
 

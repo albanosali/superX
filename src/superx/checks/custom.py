@@ -136,7 +136,7 @@ def read_conditions(c, obj) -> list:
         if INTENDED.search(reason) or since < SETTLE:
             continue
         good = GOOD_WHEN_TRUE.search(name) and not NEGATED.search(name) and not BAD_WHEN_TRUE.search(name)
-        text = f"{name}={status} for {duration(since)}" + (f" ({reason})" if reason else "") + f": {item.get('message') or 'no message'}"
+        text = f"{name}={status} for {duration(since)}" + (f" ({reason})" if reason else "") + f": {' '.join(str(item.get('message') or 'no message').split())}"
         if (good and status == "False") or (BAD_WHEN_TRUE.search(name) and status == "True"):
             main = name.lower() in ("ready", "available", "healthy", "established", "degraded", "failed", "stalled")
             out.append((Severity.HIGH if main else Severity.MEDIUM, text))

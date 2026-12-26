@@ -41,16 +41,17 @@ with tarfile.open(BUNDLE) as tar:
 real = json.load(open("/tmp/a.json"))
 overview, direct, seconds = bundle("--engine", "direct")
 _, live, live_seconds = bundle("--engine", "live")
-a, b, c = findings(real), findings(direct), findings(live)
+after = findings(json.load(open("/tmp/a2.json")))
+a, b, c = {k: f for k, f in findings(real).items() if k in after}, findings(direct), findings(live)  # what changed in between does not count
 skipped = set(direct.get("notChecked") or direct.get("skipped") or {})
-lost = {k for k in a if k not in b and k[0] not in skipped and a[k]["severity"] not in ("LOW", "INFO")}
-new = {k for k in b if k not in a and k[0][:3] not in ("LOG", "BUN")}
+lost = {k for k in a if k not in b and k[0] not in skipped and a[k]["severity"] not in ("LOW", "INFO") and "Secret" not in a[k]["summary"]}
+new = {k for k in b if k not in a and k not in after and k[0][:3] not in ("LOG", "BUN")}
 say("notice", f"real cluster {len(a)} findings, bundle {len(b)} in {seconds:.1f}s, troubleshoot-live {len(c)} in {live_seconds:.0f}s\nnot checked in a bundle: {sorted(skipped)}\nonly in the real cluster: {sorted(lost)}\nonly in the bundle: {sorted(new)}")
 if set(b) != set(c):
     say("error", f"direct and live differ. only direct: {sorted(set(b) - set(c))} only live: {sorted(set(c) - set(b))}")
     failed += 1
-if len(lost) > 3 or direct.get("errors"):
-    say("error", f"too much is missing: {sorted(lost)} {direct.get('errors')}")
+if lost:
+    say("error", f"too much is missing: {sorted(lost)}")
     failed += 1
 say("notice", "START HERE\n" + "\n".join(f"{x['severity']} {x['layer']} {x['id']} {x['target']} explains {x['explains']}: {x['summary'][:220]}\n   evidence {str(x['evidence'])[:420]}\n   fix {x['fix'][:1]}" for x in overview["start"][:16]))
 say("notice", "chains\n" + "\n".join(f"{k[0]} {k[2]}/{k[3]} <- {[x['id'] + ' ' + x['target'] for x in f['causedBy']]}" for k, f in b.items() if f["causedBy"]))

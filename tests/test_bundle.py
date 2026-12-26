@@ -268,6 +268,14 @@ def test_clock_needs_three_nodes():
     assert [f.name for f in scan(three).findings if f.id == "NODE-CLOCK"] == ["b"]
 
 
+def test_service_on_a_dead_node():
+    from builders import pod
+    dead = node("n1", "Unknown")
+    c = cluster(nodes=[dead], pods=[pod("web-1", labels={"app": "web"})],
+                services=[{"metadata": meta("web"), "spec": {"selector": {"app": "web"}, "ports": [{"port": 80}]}}])
+    assert "NODE-UNKNOWN" in [x["id"] for x in by_id(scan(c), "NET-NO-READY").caused_by]
+
+
 def test_offline_member_cluster():
     c = cluster(customresourcedefinitions=[crd("kubefedclusters", "KubeFedCluster", "core.kubefed.io")],
                 customresources=[custom("prod", "KubeFedCluster", "kubefedclusters.core.kubefed.io", {"conditions": [cond("Offline", "True", "ClusterNotReachable", "cluster is not reachable")]})])
