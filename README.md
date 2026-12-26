@@ -47,7 +47,7 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
 
 ## Requirements
 
-- Python 3.9 or newer
+- Python 3.10 or newer
 - `git` for the installation
 - A kubeconfig that works. Test it with `kubectl get nodes`.
 
