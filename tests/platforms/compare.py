@@ -64,7 +64,9 @@ def main():
             same = real == bool(reach)
             failed += not same
             if not same:
-                out.append(f"     superX said: {'; '.join(path['breaks'])}")
+                out.append(f"     superX said: {'; '.join(path['breaks'])}. Test: {curl}. Entry: {[(n['title'], n['facts']) for n in path['nodes'] if n['column'] < 2]}, "
+                           f"{[e['label'] for e in path['edges'] if nodes[e['from']]['column'] == 0]}. Load balancers: "
+                           + run("kubectl", "get", "services", "-A", "-o", "jsonpath={range .items[?(@.spec.type=='LoadBalancer')]}{.metadata.name} {.status.loadBalancer} {.spec.ports} {end}").stdout[:900])
             out.append(f"{'OK  ' if same else 'DIFF'} {target} {host}{way or '/'} superX={reach if isinstance(reach, str) else 'open' if reach else 'closed'} HTTP={code}")
     say("error" if any(x.startswith("DIFF") for x in out) else "notice", "superX compared with real requests\n" + "\n".join(out))
     if any("ingressroute" in t or "virtualservice" in t for t in targets):
