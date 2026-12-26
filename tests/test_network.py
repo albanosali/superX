@@ -207,3 +207,18 @@ def test_path_and_validate_commands(tmp_path, capsys):
     assert cli.main(["path", "ingress/nope", "--from-snapshot", file]) == 2
     assert cli.main(["path", "nope", "--from-snapshot", file]) == 2
     assert cli.main(["validate", "--from-snapshot", file]) == 0
+
+
+def test_path_reads_the_namespace_of_the_entry_too(monkeypatch):
+    asked = []
+
+    class Reader:
+        def __init__(self, *args):
+            pass
+
+        def collect(self, namespaces, progress, custom):
+            asked.append(namespaces)
+            return cluster(**READY, ingressclasses=[CLASS], ingresses=[ingress()])
+    monkeypatch.setattr(cli, "LiveReader", Reader)
+    assert cli.main(["path", "ingress/shop", "-n", "shop", "-q"]) == 0
+    assert asked == [[]]

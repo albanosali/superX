@@ -154,9 +154,9 @@ def write(text: str, path) -> None:
         print(text)
 
 
-def read_cluster(args, progress) -> Cluster:
+def read_cluster(args, progress, everything=False) -> Cluster:
     reader = LiveReader(args.kubeconfig, args.context, args.in_cluster, args.timeout)
-    cluster = reader.collect(flat(args.namespace), progress, not args.no_custom)
+    cluster = reader.collect([] if everything else flat(args.namespace), progress, not args.no_custom)
     known = {n["metadata"]["name"] for n in cluster.list("namespaces")}
     unknown = [n for n in flat(args.namespace) if known and n not in known]
     if unknown:
@@ -216,7 +216,8 @@ def command_serve(args) -> int:
 def command_path(args) -> int:
     from .validate import find_path, path_text
 
-    cluster = Cluster.load(args.from_snapshot) if args.from_snapshot else read_cluster(args, progress_for(args))
+    # -n says where the object is. The entry (Traefik, Contour, a shared Gateway) is normally in another namespace, so read all of them.
+    cluster = Cluster.load(args.from_snapshot) if args.from_snapshot else read_cluster(args, progress_for(args), everything=True)
     found = find_path(cluster, args.target, flat(args.namespace))
     if args.output == "json":
         import json

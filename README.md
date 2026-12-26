@@ -266,6 +266,8 @@ superx path gateway/public -n infra
 superx path service/web -n shop -o json      # exit code 1 if the way is closed
 ```
 
+Here `-n` only says where the object is. superX still reads all namespaces, because the entry is normally in another one. If you limit `superx serve` with `-n`, include the namespace of your ingress controller, or the map cannot show the outside port.
+
 superX finds these problems on the way:
 
 - the Service does not exist, or the rule names a port that the Service does not have
