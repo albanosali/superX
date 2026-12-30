@@ -1,0 +1,7 @@
+# Spoken app messages: id | Albanian
+play | Tani luajmë! Dëgjo dhe gjej figurën.
+bravo1 | Bravo!
+bravo2 | Shumë mirë!
+bravo3 | E saktë!
+again | Provo përsëri.
+finish | Urime! E mbarove mësimin.

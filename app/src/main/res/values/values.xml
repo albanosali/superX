@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gjyshja Mëson</string>
+    <color name="cream">#FFF8EC</color>
+    <color name="icon_background">#F6B73C</color>
+    <style name="AppTheme" parent="@android:style/Theme.Light.NoTitleBar">
+        <item name="android:windowBackground">@color/cream</item>
+    </style>
+</resources>
