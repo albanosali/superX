@@ -19,7 +19,7 @@ public class LessonsTest {
     }
 
     @Test public void everyWordHasPictureAndSound() throws IOException {
-        assertEquals(15, topics().size());
+        assertEquals(19, topics().size());
         for (Lessons.Topic t : topics()) {
             assertAsset("img/" + t.picture + ".png");
             assertTrue(t.id, t.words.size() >= 6);

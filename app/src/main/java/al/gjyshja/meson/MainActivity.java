@@ -133,10 +133,12 @@ public class MainActivity extends Activity {
 
         LinearLayout card = column();
         card.setPadding(dp(12), dp(12), dp(12), dp(8));
-        card.addView(picture(word.picture), share(9));
-        card.addView(text(word.albanian, 30, SOFT, false, CENTER), share(3));
-        card.addView(text(word.english, 50, INK, true, CENTER), share(4));
-        card.addView(text("„" + word.say + "”", 28, BLUE, false, CENTER), share(2.5f));
+        // Sentences wrap onto two lines, so they get more of the card than single words do.
+        boolean sentence = word.english.length() > 14;
+        card.addView(picture(word.picture), share(sentence ? 5 : 9));
+        card.addView(text(word.albanian, 30, SOFT, false, CENTER), share(sentence ? 4 : 3));
+        card.addView(text(word.english, 50, INK, true, CENTER), share(sentence ? 5 : 4));
+        card.addView(text("„" + word.say + "”", 28, BLUE, false, CENTER), share(sentence ? 4 : 2.5f));
         press(card, WHITE, listen(word.audio + "_en"));
         page.addView(card, share(1));
 

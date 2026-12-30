@@ -6,7 +6,7 @@ A small, offline Android app that teaches Grandma everyday English from Albanian
 installing from this source when Android asks. Works on Android 4.0 and newer.
 
 ## How it works
-1. She taps a picture to choose one of 15 topics (136 words and phrases).
+1. She taps a picture to choose one of 19 topics (170 words and phrases).
 2. Each card shows a picture, the Albanian word, the English word and how to say it in Albanian
    spelling. It speaks by itself; **Dëgjo** repeats it and **Ngadalë** says it slowly.
 3. After the last card she hears a word and taps the right picture. Mistakes cost nothing.

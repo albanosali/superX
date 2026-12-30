@@ -22,6 +22,8 @@ NORMAL, SLOW = 1.15, 1.9   # how drawn out the speech is
 SAME_SOUND = {"1": "one", "2": "two", "3": "three", "4": "four", "5": "five", "6": "six",
               "7": "seven", "8": "eight", "9": "nine", "10": "ten", "t": "tea", "i": "eye",
               "son": "sun", "shoo": "shoe", "read": "red", "im sick": "i am sick",
+              "id like to buy this": "i would like to buy this", "im a grandmother": "i am a grandmother",
+              "im just looking": "i am just looking", "its too expensive": "it is too expensive",
               "im tired": "i am tired", "im fine": "i am fine", "im hungry": "i am hungry",
               "im thirsty": "i am thirsty", "its hot": "it is hot", "its cold": "it is cold",
               "i dont understand": "i do not understand", "be": "bee", "blew": "blue",
@@ -51,6 +53,7 @@ def lessons():
 
 def plain(text):
     text = re.sub(r"[^\w ]", "", text.lower()).strip()
+    text = text.replace("whats ", "what is ").replace("wi fi", "wifi").replace("head ache", "headache")
     return SAME_SOUND.get(text, text)
 
 
