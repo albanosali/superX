@@ -13,8 +13,8 @@ android {
         applicationId 'al.gjyshja.meson'
         minSdk 14
         targetSdk 35
-        versionCode 3
-        versionName '2.0'
+        versionCode 4
+        versionName '2.0.1'
         // Where new lessons come from. Tests can point it elsewhere with -PcontentUrl=...
         buildConfigField 'String', 'CONTENT_URL', "\"${project.findProperty('contentUrl') ?: 'https://raw.githubusercontent.com/albanosali/gjmeson/main/published/'}\""
     }

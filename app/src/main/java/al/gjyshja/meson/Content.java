@@ -54,8 +54,11 @@ final class Content {
         }
     }
 
-    /** Looks for newer lessons on the internet. Slow: never call it from the screen's thread. */
-    static boolean update(Context context) {
+    /**
+     * Looks for newer lessons on the internet. Slow: never call it from the screen's thread.
+     * Fails when there is no internet or a download is unfinished; what is on the phone stays good.
+     */
+    static boolean update(Context context) throws IOException {
         try {
             return store(context, bundled(context)).update(BuildConfig.CONTENT_URL,
                     new Store.Connector() {
@@ -67,10 +70,9 @@ final class Content {
                             return c;
                         }
                     });
-        } catch (Exception e) {
-            // No internet, or an unfinished download. She keeps her lessons; we try again later.
-            android.util.Log.i("GjyshjaMeson", "No new lessons: " + e);
-            return false;
+        } catch (RuntimeException e) {
+            // Some old phones report network trouble this way.
+            throw new IOException(e.toString());
         }
     }
 

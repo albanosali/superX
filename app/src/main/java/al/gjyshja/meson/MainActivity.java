@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.text.Layout;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -74,7 +75,7 @@ public class MainActivity extends Activity {
         sound.use(loaded);
     }
 
-    /** Looks for new lessons whenever the app is opened, at most once an hour. */
+    /** Looks for new lessons whenever the app is opened, at most once an hour if that worked. */
     @Override protected void onStart() {
         super.onStart();
         long now = SystemClock.elapsedRealtime();
@@ -84,10 +85,18 @@ public class MainActivity extends Activity {
         final Context app = getApplicationContext();
         new Thread() {
             @Override public void run() {
-                final boolean found = Content.update(app);
+                boolean worked = false, news = false;
+                try {
+                    news = Content.update(app);
+                    worked = true;
+                } catch (IOException e) {
+                    Log.i("GjyshjaMeson", "No new lessons: " + e);
+                }
+                final boolean found = news, retry = !worked;
                 screen.post(new Runnable() {
                     @Override public void run() {
                         checking = false;
+                        if (retry) lastCheck = 0;   // try again the next time she opens the app
                         if (!found) return;
                         newLessons = true;
                         // Never change anything in the middle of a lesson, only on the first screen.
