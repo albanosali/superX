@@ -1,0 +1,47 @@
+plugins { id 'com.android.application' }
+
+// The private signing key is never committed. Without it the debug key is used.
+def keyFile = rootProject.file('keystore.properties')
+def key = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace 'al.gjyshja.meson'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'al.gjyshja.meson'
+        minSdk 14
+        targetSdk 35
+        versionCode 4
+        versionName '2.0.1'
+        // Where new lessons come from. Tests can point it elsewhere with -PcontentUrl=...
+        buildConfigField 'String', 'CONTENT_URL', "\"${project.findProperty('contentUrl') ?: 'https://raw.githubusercontent.com/albanosali/gjmeson/main/published/'}\""
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        if (keyFile.exists()) {
+            release {
+                storeFile rootProject.file(key.storeFile)
+                storePassword key.storePassword
+                keyAlias key.keyAlias
+                keyPassword key.keyPassword
+                enableV1Signing true   // needed by Android 6 and older
+                enableV2Signing true
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            signingConfig keyFile.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies { testImplementation 'junit:junit:4.13.2' }

@@ -1,0 +1,189 @@
+= greetings | 1f44b | Përshëndetje
+1f44b | Hello | Përshëndetje | helóu | hello | pershendetje
+1f31e | Good morning | Mirëmëngjes | gud mórning | good-morning | miremengjes
+1f319 | Good night | Natën e mirë | gud najt | good-night | naten-e-mire
+1f490 | Thank you | Faleminderit | thenk ju | thank-you | faleminderit
+1f64f | Please | Ju lutem | pliiz | please | ju-lutem
+2705 | Yes | Po | jes | yes | po
+274c | No | Jo | nou | no | jo
+1f614 | Sorry | Më falni | sóri | sorry | me-falni
+1f917 | How are you? | Si jeni? | hau ar ju | how-are-you | si-jeni
+1f9f3 | Goodbye | Mirupafshim | gudbáj | goodbye | mirupafshim
+= talk | 1f5e3-fe0f | Biseda të përditshme
+23f0 | What is the time? | Sa është ora? | uat iz dhë tajm | what-is-the-time | sa-eshte-ora
+1f4c5 | What day is it today? | Çfarë dite është sot? | uat dej iz it tudéj | what-day-is-it-today | cfare-dite-eshte-sot
+1f64b | What is your name? | Si e keni emrin? | uat iz jor nejm | what-is-your-name | si-e-keni-emrin
+1f30d | Where are you from? | Nga jeni? | uer ar ju from | where-are-you-from | nga-jeni
+1f3e1 | Where do you live? | Ku jetoni? | uer du ju liv | where-do-you-live | ku-jetoni
+1f475 | I am a grandmother | Unë jam gjyshe | aj em ë grénd-madhër | i-am-a-grandmother | une-jam-gjyshe
+1f4ac | I speak a little English | Flas pak anglisht | aj spiik ë lítëll ínglish | i-speak-a-little-english | flas-pak-anglisht
+1f442 | Can you say it again? | Mund ta thoni përsëri? | ken ju sej it ëgén | can-you-say-it-again | mund-ta-thoni-perseri
+2615 | Would you like some coffee? | A doni pak kafe? | uud ju lajk sam kófi | would-you-like-some-coffee | a-doni-pak-kafe
+1f44b | See you tomorrow | Shihemi nesër | sii ju tumórou | see-you-tomorrow | shihemi-neser
+= phone | 1f4f6 | Telefoni dhe interneti
+1f4f6 | Can you help me with the Wi-Fi? | Mund të më ndihmoni me internetin? | ken ju help mii uith dhë uáj-faj | can-you-help-me-with-the-wi-fi | mund-te-me-ndihmoni-me-internetin
+1f511 | What is the Wi-Fi password? | Cili është fjalëkalimi i internetit? | uat iz dhë uáj-faj pásuërd | what-is-the-wi-fi-password | cili-eshte-fjalekalimi-i-internetit
+1f4f5 | My phone is not working | Telefoni im nuk punon | maj foun iz not uërking | my-phone-is-not-working | telefoni-im-nuk-punon
+1faab | My battery is empty | Më ka rënë bateria | maj bátëri iz émpti | my-battery-is-empty | me-ka-rene-bateria
+1f50c | Where can I charge my phone? | Ku mund ta karikoj telefonin? | uer ken aj çarxh maj foun | where-can-i-charge-my-phone | ku-mund-ta-karikoj-telefonin
+1f4de | Can you call this number? | Mund ta telefononi këtë numër? | ken ju kol dhis námbër | can-you-call-this-number | mund-ta-telefononi-kete-numer
+1f4f7 | Can you take a photo? | Mund të bëni një fotografi? | ken ju tejk ë fóuto | can-you-take-a-photo | mund-te-beni-nje-fotografi
+1f50a | Can you make it louder? | Mund ta ngrini zërin? | ken ju mejk it láudër | can-you-make-it-louder | mund-ta-ngrini-zerin
+= shopping | 1f6d2 | Në dyqan dhe kafene
+1f6d2 | I would like to buy this | Dua ta blej këtë | aj uud lajk të baj dhis | i-would-like-to-buy-this | dua-ta-blej-kete
+2615 | A coffee, please | Një kafe, ju lutem | ë kófi, pliiz | a-coffee-please | nje-kafe-ju-lutem
+1f4a7 | Can I have some water? | Mund të më jepni pak ujë? | ken aj hev sam uótër | can-i-have-some-water | mund-te-me-jepni-pak-uje
+1f4b8 | It is too expensive | Është shumë shtrenjtë | it iz tuu ekspénsiv | it-is-too-expensive | eshte-shume-shtrenjte
+1f4b3 | Can I pay by card? | Mund të paguaj me kartë? | ken aj pej baj kard | can-i-pay-by-card | mund-te-paguaj-me-karte
+1f9fe | The bill, please | Faturën, ju lutem | dhë bill, pliiz | the-bill-please | faturen-ju-lutem
+1f6cd-fe0f | Can I have a bag? | Mund të më jepni një qese? | ken aj hev ë beg | can-i-have-a-bag | mund-te-me-jepni-nje-qese
+1f440 | I am just looking | Vetëm po shikoj | aj em xhast lúking | i-am-just-looking | vetem-po-shikoj
+= doctor | 1fa7a | Te mjeku
+1f4c5 | I have an appointment | Kam një takim të caktuar | aj hev ën ëpóintmënt | i-have-an-appointment | kam-nje-takim-te-caktuar
+1f915 | I have a headache | Kam dhimbje koke | aj hev ë hédejk | i-have-a-headache | kam-dhimbje-koke
+1f912 | I have a fever | Kam temperaturë | aj hev ë fívër | i-have-a-fever | kam-temperature
+1f922 | I feel sick to my stomach | Më përzihet | aj fiil sik të maj stámëk | i-feel-sick-to-my-stomach | me-perzihet
+1f48a | I need my medicine | Më duhen ilaçet e mia | aj niid maj médisin | i-need-my-medicine | me-duhen-ilacet-e-mia
+1f9b5 | My leg hurts | Më dhemb këmba | maj leg hërts | my-leg-hurts | me-dhemb-kemba
+1fa91 | Can I sit down? | Mund të ulem? | ken aj sit daun | can-i-sit-down | mund-te-ulem
+1f691 | Call an ambulance! | Thirrni ambulancën! | kol ën émbjulëns | call-an-ambulance | thirrni-ambulancen
+= family | 1f475 | Familja
+1f475 | Grandmother | Gjyshe | grénd-madhër | grandmother | gjyshe
+1f474 | Grandfather | Gjysh | grénd-fadhër | grandfather | gjysh
+1f469 | Mother | Nënë | mádhër | mother | nene
+1f468 | Father | Baba | fádhër | father | baba
+1f466 | Boy | Djalë | boj | boy | djale
+1f467 | Girl | Vajzë | gërl | girl | vajze
+1f476 | Baby | Bebe | béjbi | baby | bebe
+1f46d | Friends | Shoqe | frends | friends | shoqe
+2764-fe0f | I love you | Të dua | aj lav ju | i-love-you | te-dua
+= food | 1f35e | Ushqimi
+1f35e | Bread | Bukë | bred | bread | buke
+1f9c0 | Cheese | Djathë | çiiz | cheese | djathe
+1f95a | Egg | Vezë | eg | egg | veze
+1f969 | Meat | Mish | miit | meat | mish
+1f41f | Fish | Peshk | fish | fish | peshk
+1f357 | Chicken | Pulë | çíken | chicken | pule
+1f35a | Rice | Oriz | rajs | rice | oriz
+1f372 | Soup | Supë | suup | soup | supe
+1f9c2 | Salt | Kripë | solt | salt | kripe
+1f36f | Honey | Mjaltë | háni | honey | mjalte
+1f370 | Cake | Tortë | kejk | cake | torte
+= drinks | 2615 | Pijet
+1f4a7 | Water | Ujë | uótër | water | uje
+1f95b | Milk | Qumësht | milk | milk | qumesht
+2615 | Coffee | Kafe | kófi | coffee | kafe
+1f375 | Tea | Çaj | tii | tea | caj
+1f9c3 | Juice | Lëng frutash | xhuus | juice | leng-frutash
+1f377 | Wine | Verë | uajn | wine | vere
+1f9ca | Ice | Akull | ajs | ice | akull
+= fruit | 1f34e | Fruta dhe perime
+1f34e | Apple | Mollë | épëll | apple | molle
+1f34c | Banana | Banane | bënéna | banana | banane
+1f34a | Orange | Portokall | órinxh | orange | portokall
+1f347 | Grapes | Rrush | grejps | grapes | rrush
+1f34b | Lemon | Limon | lémën | lemon | limon
+1f353 | Strawberry | Luleshtrydhe | stróberi | strawberry | luleshtrydhe
+1f345 | Tomato | Domate | tëméjto | tomato | domate
+1f954 | Potato | Patate | pëtéjto | potato | patate
+1f9c5 | Onion | Qepë | ánjën | onion | qepe
+1f955 | Carrot | Karotë | kérët | carrot | karote
+= house | 1f3e0 | Shtëpia
+1f3e0 | House | Shtëpi | haus | house | shtepi
+1f6aa | Door | Derë | dor | door | dere
+1fa9f | Window | Dritare | uíndou | window | dritare
+1f6cf-fe0f | Bed | Krevat | bed | bed | krevat
+1fa91 | Chair | Karrige | çer | chair | karrige
+1f511 | Key | Çelës | kii | key | celes
+1f4a1 | Light | Dritë | lajt | light | drite
+1f4f1 | Phone | Telefon | foun | phone | telefon
+1f4fa | Television | Televizor | télevizhën | television | televizor
+1f6bd | Toilet | Tualet | tójlet | toilet | tualet
+= body | 270b | Trupi
+270b | Hand | Dorë | hend | hand | dore
+1f441-fe0f | Eye | Sy | aj | eye | sy
+1f442 | Ear | Vesh | iër | ear | vesh
+1f443 | Nose | Hundë | nouz | nose | hunde
+1f444 | Mouth | Gojë | mauth | mouth | goje
+1f9b7 | Tooth | Dhëmb | tuuth | tooth | dhemb
+1f9b5 | Leg | Këmbë | leg | leg | kembe
+1fac0 | Heart | Zemër | hart | heart | zemer
+= health | 1f48a | Shëndeti
+1f9d1-200d-2695-fe0f | Doctor | Mjek | dóktër | doctor | mjek
+1f48a | Medicine | Ilaç | médisin | medicine | ilac
+1f3e5 | Hospital | Spital | hóspitëll | hospital | spital
+1f691 | Ambulance | Ambulancë | émbjulëns | ambulance | ambulance
+1f453 | Glasses | Syze | glésis | glasses | syze
+1f912 | I am sick | Jam e sëmurë | aj em sik | i-am-sick | jam-e-semure
+1f915 | My head hurts | Më dhemb koka | maj hed hërts | my-head-hurts | me-dhemb-koka
+1f971 | I am tired | Jam e lodhur | aj em tájërd | i-am-tired | jam-e-lodhur
+1f198 | Help me! | Më ndihmoni! | help mii | help-me | me-ndihmoni
+= numbers | 0031-fe0f-20e3 | Numrat
+0031-fe0f-20e3 | One | Një | uan | one | nje
+0032-fe0f-20e3 | Two | Dy | tuu | two | dy
+0033-fe0f-20e3 | Three | Tre | thrii | three | tre
+0034-fe0f-20e3 | Four | Katër | for | four | kater
+0035-fe0f-20e3 | Five | Pesë | fajv | five | pese
+0036-fe0f-20e3 | Six | Gjashtë | siks | six | gjashte
+0037-fe0f-20e3 | Seven | Shtatë | séven | seven | shtate
+0038-fe0f-20e3 | Eight | Tetë | ejt | eight | tete
+0039-fe0f-20e3 | Nine | Nëntë | najn | nine | nente
+1f51f | Ten | Dhjetë | ten | ten | dhjete
+= colors | 1f308 | Ngjyrat
+1f534 | Red | E kuqe | red | red | e-kuqe
+1f535 | Blue | Blu | bluu | blue | blu
+1f7e2 | Green | E gjelbër | griin | green | e-gjelber
+1f7e1 | Yellow | E verdhë | jélou | yellow | e-verdhe
+26ab | Black | E zezë | blek | black | e-zeze
+26aa | White | E bardhë | uajt | white | e-bardhe
+1f7e0 | Orange | Portokalli | órinxh | orange | portokalli
+1f7e4 | Brown | Kafe | braun | brown | kafe
+= clothes | 1f457 | Veshjet
+1f457 | Dress | Fustan | dres | dress | fustan
+1f45e | Shoe | Këpucë | shuu | shoe | kepuce
+1f9e6 | Socks | Çorape | soks | socks | corape
+1f9e5 | Coat | Pallto | kout | coat | pallto
+1f455 | Shirt | Bluzë | shërt | shirt | bluze
+1f456 | Trousers | Pantallona | tráuzërs | trousers | pantallona
+1f452 | Hat | Kapelë | het | hat | kapele
+1f9e3 | Scarf | Shall | skarf | scarf | shall
+1f9e4 | Gloves | Doreza | glavz | gloves | doreza
+= animals | 1f431 | Kafshët
+1f436 | Dog | Qen | dog | dog | qen
+1f431 | Cat | Mace | ket | cat | mace
+1f42e | Cow | Lopë | kau | cow | lope
+1f411 | Sheep | Dele | shiip | sheep | dele
+1f414 | Hen | Pulë | hen | hen | pule
+1f434 | Horse | Kalë | hors | horse | kale
+1f426 | Bird | Zog | bërd | bird | zog
+1f430 | Rabbit | Lepur | rébit | rabbit | lepur
+1f41d | Bee | Bletë | bii | bee | blete
+= weather | 26c5 | Moti
+2600-fe0f | Sun | Diell | san | sun | diell
+1f327-fe0f | Rain | Shi | rejn | rain | shi
+2744-fe0f | Snow | Borë | snou | snow | bore
+1f32c-fe0f | Wind | Erë | uind | wind | ere
+2601-fe0f | Cloud | Re | klaud | cloud | re
+1f975 | It is hot | Është vapë | it iz hot | it-is-hot | eshte-vape
+1f976 | It is cold | Është ftohtë | it iz kould | it-is-cold | eshte-ftohte
+2602-fe0f | Umbrella | Çadër | ambréla | umbrella | cader
+= town | 1f68c | Në qytet
+1f68c | Bus | Autobus | bas | bus | autobus
+1f697 | Car | Makinë | kar | car | makine
+1f695 | Taxi | Taksi | téksi | taxi | taksi
+2708-fe0f | Airplane | Aeroplan | érplejn | airplane | aeroplan
+1f6d2 | Shop | Dyqan | shop | shop | dyqan
+1f4b5 | Money | Para | máni | money | para
+1f45c | Bag | Çantë | beg | bag | cante
+1f46e | Police | Polici | pëlíis | police | polici
+1f6bb | Where is the toilet? | Ku është tualeti? | uer iz dhë tójlet | where-is-the-toilet | ku-eshte-tualeti
+1f3f7-fe0f | How much is it? | Sa kushton? | hau maç iz it | how-much-is-it | sa-kushton
+= phrases | 1f4ac | Fraza të dobishme
+1f60a | I am fine | Jam mirë | aj em fajn | i-am-fine | jam-mire
+1f60b | I am hungry | Kam uri | aj em hángri | i-am-hungry | kam-uri
+1f964 | I am thirsty | Kam etje | aj em thërsti | i-am-thirsty | kam-etje
+1f937 | I do not understand | Nuk kuptoj | aj du not andërsténd | i-do-not-understand | nuk-kuptoj
+1f422 | Speak slowly, please | Flisni ngadalë, ju lutem | spiik slóuli, pliiz | speak-slowly-please | flisni-ngadale-ju-lutem
+1f4de | Please call my family | Ju lutem, thirrni familjen time | pliiz kol maj fémili | please-call-my-family | ju-lutem-thirrni-familjen-time
+1f3e1 | I want to go home | Dua të shkoj në shtëpi | aj uant të gou houm | i-want-to-go-home | dua-te-shkoj-ne-shtepi
+1f91d | Nice to meet you | Gëzohem që u njohëm | najs të miit ju | nice-to-meet-you | gezohem-qe-u-njohem
