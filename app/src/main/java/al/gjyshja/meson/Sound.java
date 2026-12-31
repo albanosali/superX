@@ -1,17 +1,21 @@
 package al.gjyshja.meson;
 
 import android.content.Context;
-import android.content.res.AssetFileDescriptor;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
 
 /** Plays recordings from the app, one after the other. A new request replaces the old one. */
 final class Sound {
     private final Context context;
+    private Content content;
     private MediaPlayer player;
 
     Sound(Context context) {
         this.context = context;
+    }
+
+    void use(Content content) {
+        this.content = content;
     }
 
     void play(final String... names) {
@@ -24,10 +28,8 @@ final class Sound {
         final MediaPlayer p = new MediaPlayer();
         player = p;
         try {
-            AssetFileDescriptor f = context.getAssets().openFd("audio/" + names[index] + ".mp3");
             p.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            p.setDataSource(f.getFileDescriptor(), f.getStartOffset(), f.getLength());
-            f.close();
+            content.play(Lessons.sound(names[index]), p);
             p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(MediaPlayer done) {
                     if (player != p) return;

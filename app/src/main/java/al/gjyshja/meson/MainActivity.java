@@ -12,6 +12,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.text.Layout;
 import android.view.Gravity;
 import android.view.View;
@@ -23,7 +24,6 @@ import android.widget.ScrollView;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -41,9 +41,14 @@ public class MainActivity extends Activity {
     private static final Layout.Alignment CENTER = Layout.Alignment.ALIGN_CENTER;
     private static final Layout.Alignment LEFT = Layout.Alignment.ALIGN_NORMAL;
 
-    private final Handler handler = new Handler();
+    private final Handler handler = new Handler();   // cleared on every new screen
+    private final Handler screen = new Handler();
     private final Random random = new Random();
+    private Content content;
     private List<Lessons.Topic> topics;
+    private volatile boolean checking;
+    private long lastCheck;
+    private boolean newLessons;
     private SharedPreferences saved;
     private Sound sound;
     private FrameLayout root;
@@ -55,13 +60,7 @@ public class MainActivity extends Activity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         saved = getSharedPreferences("progress", Context.MODE_PRIVATE);
         sound = new Sound(this);
-        try {
-            InputStreamReader in = new InputStreamReader(getAssets().open("lessons.txt"), "UTF-8");
-            topics = Lessons.read(in);
-            in.close();
-        } catch (IOException e) {
-            throw new IllegalStateException(e);
-        }
+        use(Content.load(this, true));
         root = new FrameLayout(this);
         root.setFitsSystemWindows(true);   // keeps clear of the status and navigation bars
         root.setBackgroundColor(getResources().getColor(R.color.cream));
@@ -69,9 +68,46 @@ public class MainActivity extends Activity {
         showHome();
     }
 
+    private void use(Content loaded) {
+        content = loaded;
+        topics = loaded.topics;
+        sound.use(loaded);
+    }
+
+    /** Looks for new lessons whenever the app is opened, at most once an hour. */
+    @Override protected void onStart() {
+        super.onStart();
+        long now = SystemClock.elapsedRealtime();
+        if (checking || (lastCheck != 0 && now - lastCheck < 3600000)) return;
+        lastCheck = now;
+        checking = true;
+        final Context app = getApplicationContext();
+        new Thread() {
+            @Override public void run() {
+                final boolean found = Content.update(app);
+                screen.post(new Runnable() {
+                    @Override public void run() {
+                        checking = false;
+                        if (!found) return;
+                        newLessons = true;
+                        // Never change anything in the middle of a lesson, only on the first screen.
+                        if (home) {
+                            rememberScroll();
+                            showHome();
+                        }
+                    }
+                });
+            }
+        }.start();
+    }
+
     // ---------------------------------------------------------------- screens
 
     private void showHome() {
+        if (newLessons) {
+            newLessons = false;
+            use(Content.load(this, false));
+        }
         LinearLayout page = column();
         page.addView(text("Çfarë do të mësojmë sot?", 30, INK, true, CENTER), row(64));
 
@@ -139,12 +175,12 @@ public class MainActivity extends Activity {
         card.addView(text(word.albanian, 30, SOFT, false, CENTER), share(sentence ? 4 : 3));
         card.addView(text(word.english, 50, INK, true, CENTER), share(sentence ? 5 : 4));
         card.addView(text("„" + word.say + "”", 28, BLUE, false, CENTER), share(sentence ? 4 : 2.5f));
-        press(card, WHITE, listen(word.audio + "_en"));
+        press(card, WHITE, listen(word.englishSound));
         page.addView(card, share(1));
 
         LinearLayout hear = new LinearLayout(this);
-        hear.addView(button("1f50a", "Dëgjo", GREEN, listen(word.audio + "_en")), cell(1));
-        hear.addView(button("1f422", "Ngadalë", BLUE, listen(word.audio + "_slow")), cell(1));
+        hear.addView(button("1f50a", "Dëgjo", GREEN, listen(word.englishSound)), cell(1));
+        hear.addView(button("1f422", "Ngadalë", BLUE, listen(word.slowSound)), cell(1));
         page.addView(hear, row(88));
 
         LinearLayout move = new LinearLayout(this);
@@ -162,7 +198,7 @@ public class MainActivity extends Activity {
         page.addView(move, row(88));
 
         show(page);
-        sound.play(word.audio + "_sq", word.audio + "_en");
+        sound.play(word.albanianSound, word.englishSound);
     }
 
     private void startGame(Lessons.Topic topic) {
@@ -179,7 +215,7 @@ public class MainActivity extends Activity {
         page.addView(topBar((index + 1) + " / " + questions.size()), row(64));
         final FitText title = text("Dëgjo dhe gjej figurën", 26, SOFT, false, CENTER);
         page.addView(title, row(44));
-        page.addView(button("1f50a", right.english, GREEN, listen(right.audio + "_en")), row(92));
+        page.addView(button("1f50a", right.english, GREEN, listen(right.englishSound)), row(92));
 
         final boolean[] answered = {false};
         for (final Lessons.Word choice : Lessons.choices(topic, right, random)) {
@@ -197,13 +233,13 @@ public class MainActivity extends Activity {
                         // No score and no penalty: the wrong picture just steps aside.
                         option.setVisibility(View.INVISIBLE);
                         title.setText("Provo përsëri");
-                        sound.play("say_again", right.audio + "_en");
+                        sound.play("say_again", right.englishSound);
                         return;
                     }
                     answered[0] = true;
                     option.setBackgroundDrawable(box(PALE_GREEN, GREEN));
                     title.setText("Bravo! ✔");
-                    sound.play("say_bravo" + (1 + random.nextInt(3)), right.audio + "_en");
+                    sound.play("say_bravo" + (1 + random.nextInt(3)), right.englishSound);
                     handler.postDelayed(new Runnable() {
                         @Override public void run() {
                             if (index + 1 < questions.size()) showQuestion(topic, questions, index + 1);
@@ -215,8 +251,8 @@ public class MainActivity extends Activity {
             page.addView(option, share(1));
         }
         show(page);
-        if (index == 0) sound.play("say_play", right.audio + "_en");
-        else sound.play(right.audio + "_en");
+        if (index == 0) sound.play("say_play", right.englishSound);
+        else sound.play(right.englishSound);
     }
 
     private void showFinish(final Lessons.Topic topic) {
@@ -305,7 +341,7 @@ public class MainActivity extends Activity {
         ImageView view = new ImageView(this);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         try {
-            InputStream in = getAssets().open("img/" + code + ".png");
+            InputStream in = content.open(Lessons.picture(code));
             Bitmap bitmap = BitmapFactory.decodeStream(in);
             in.close();
             view.setImageBitmap(bitmap);
