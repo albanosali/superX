@@ -2,7 +2,21 @@
 
 superX finds problems in a Kubernetes cluster, explains them, and shows how to fix them.
 
-For each problem you get:
+It works with a **running cluster** and with the **support bundles** of `nkp diagnose`, also for several clusters together (management and workload).
+
+## Quick start
+
+```bash
+pipx install git+https://github.com/albanosali/superX.git
+
+superx scan                                 # check the cluster of your current kubectl context
+superx serve                                # the same as a dashboard with history, on port 8088
+superx bundle mgmt.tar.gz prod-1.tar.gz     # find the problems in NKP support bundles, no cluster needed
+```
+
+## What you get
+
+For each problem:
 
 - **what is wrong**, with the evidence from your cluster (status, events, last log lines)
 - **how it works**: which components are involved and how they work together
@@ -33,6 +47,8 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
 
 ## Contents
 
+- [Quick start](#quick-start)
+- [What you get](#what-you-get)
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [First scan](#first-scan)
@@ -55,8 +71,7 @@ superX also separates causes from results. If a Pod crashes, its Deployment, its
 
 - Python 3.10 or newer
 - `git` for the installation
-- A kubeconfig that works. Test it with `kubectl get nodes`.
-
+- For a running cluster: a kubeconfig that works. Test it with `kubectl get nodes`.
 - For support bundles: no cluster and no kubeconfig are needed.
 
 superX runs on your computer. It does not install anything in the cluster.
@@ -97,6 +112,16 @@ superx --version
 pipx reinstall superx-k8s      # get the newest version
 pipx uninstall superx-k8s
 ```
+
+### If the installation fails
+
+| Message | What to do |
+|---|---|
+| `neither 'setup.py' nor 'pyproject.toml' found` | This came from an older state of the repository. Run `pipx install --force git+https://github.com/albanosali/superX.git` again. |
+| `'superx-k8s' already seems to be installed` | Add `--force` to the command. Do this also if you installed superX from a branch such as `@superx-v0.4.0`, because `pipx reinstall` stays on that branch. |
+| `superx: command not found` | Run `pipx ensurepath` and open a new terminal. |
+| `requires a different Python` | superX needs Python 3.10 or newer: `pipx install --python python3.12 git+https://github.com/albanosali/superX.git` |
+| `pipx: command not found` | Install [pipx](https://pipx.pypa.io/stable/installation/), or use pip as shown above. |
 
 ## First scan
 
